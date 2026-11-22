@@ -79,7 +79,7 @@ export default function ChatPanel({
               your clips. Your files never leave this device.
             </p>
             <p className="mt-2 max-w-[250px] font-mono text-[9px] leading-relaxed text-secondary/70">
-              try: “make a hype short” · “split at the playhead” · “export video”
+              try: “green screen clip 1” · “add a dissolve” · “animate the title” · “split at the playhead”
             </p>
           </div>
         )}

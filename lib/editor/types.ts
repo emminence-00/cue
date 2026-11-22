@@ -233,6 +233,8 @@ export type EditorAction =
 
   // Editing operations
   | { type: "rippleDelete"; id: string }
+  /** Lift every frame between two timeline times, closing the gap. */
+  | { type: "removeRange"; from: number; to: number }
   | { type: "rippleTrim"; id: string; delta: number }
   | { type: "rollEdit"; id: string; delta: number }
   | { type: "slipEdit"; id: string; delta: number }

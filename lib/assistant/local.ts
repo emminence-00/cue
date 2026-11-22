@@ -1,11 +1,14 @@
 import { buildTimeline, clipMap, type QAspect } from "@/lib/quick";
 import type { EditorCore } from "@/lib/editor/types";
+import type { BlendMode, EffectType, KeyframeProperty, TransitionType } from "@/lib/editor/effects";
+import type { MaskShape } from "@/lib/editor/cutout";
 import { localAssetIntents } from "./assets";
 import type {
   AssistantCommand,
   AssistantReply,
   CommandTarget,
   SafeFx,
+  SafeGradePatch,
 } from "./types";
 
 /** Small offline fallback so the assistant is useful without an API key. */
@@ -117,9 +120,15 @@ export function planLocally(prompt: string, core: EditorCore): AssistantReply {
     };
   }
 
+  // Finishing requests name stock-ish nouns ("transition", "mask", "glow")
+  // but are local edits, not searches. Keep them away from the Find planner.
+  const localFeature =
+    /\b(green screen|chroma.?key|transparent background|remove (?:the )?background|cutout|(?:circle|rectangle|rectangular|square|split|filmstrip|star)\s+mask|transition|crossfade|dissolve|whip(?:\s+pan)?|light leak|keyframe|animate|animation|freeze|reverse|backwards|speed ramp|reframe|stabilis|steady|remove shake|blend mode|denoise|noise reduction|clean up (?:the )?audio|normali[sz]e (?:the )?audio|loudness|marker|bookmark|glitch|glow|bloom|motion blur|lens flare|vignette|warmer|cooler|more contrast|brighter|darker|saturated|desaturate|freeze frame|hold (?:this )?frame)\b/.test(text) ||
+    /(?:remove|delete|cut|clip|lift|take)\s+(?:out\s+)?(?:the\s+)?(?:(?:section|part|range|segment|middle)\s+)?(?:out\s+)?(?:from|between)\s+[\d:.]+\s*(?:s|sec|seconds)?\s*(?:to|and|through|-|–)\s*[\d:.]+/.test(text);
+
   // No API key: still understand "find me stock footage of X" and let the
   // browser search, download and place the best openly-licensed match.
-  const assetIntent = localAssetIntents(prompt)[0];
+  const assetIntent = localFeature ? null : localAssetIntents(prompt)[0];
   if (assetIntent) {
     const overlay = /\b(overlay|picture.in.picture|b-roll|broll|on (?:the )?frame|on top)\b/.test(text);
     const placement =
@@ -218,6 +227,245 @@ export function planLocally(prompt: string, core: EditorCore): AssistantReply {
   const element = parseElement(prompt, core.playhead);
   if (element) commands.push(element);
 
+  // Compositing, animation, transitions and finishing are all renderer-backed
+  // local features, so the offline planner can drive them without a key too.
+  const single = target ?? "selected";
+  const hasTarget = Boolean(target) || Boolean(core.selectedId || core.selectedElementId || core.selectedAudioId);
+  let handled = false;
+  let featureMessage: string | null = null;
+  const handle = (command: AssistantCommand, message: string) => {
+    const needsTarget = "target" in command && command.target === "selected";
+    if (needsTarget && !hasTarget) {
+      featureMessage = "Select a clip, overlay or audio layer first, then try again.";
+      handled = true;
+      return;
+    }
+    if (command.type === "audioFX" && needsTarget && !core.selectedAudioId) {
+      featureMessage = "Select an audio layer first, then ask me to clean it up.";
+      handled = true;
+      return;
+    }
+    commands.push(command);
+    featureMessage = message;
+    handled = true;
+  };
+
+  // "cut the section out between 2 and 4" — lift a real time range.
+  const range = text.match(
+    /(?:remove|delete|cut|clip|lift|take)\s+(?:out\s+)?(?:the\s+)?(?:(?:section|part|range|segment|middle)\s+)?(?:out\s+)?(?:from|between)\s+([\d:.]+)\s*(?:s|sec|seconds)?\s*(?:to|and|through|-|–)\s*([\d:.]+)/,
+  );
+  if (range) {
+    const from = parseTime(range[1]);
+    const to = parseTime(range[2]);
+    if (to > from) handle(
+      { type: "removeRange", from, to },
+      `Removed ${from.toFixed(1)}–${to.toFixed(1)}s from the cut and closed the gap.`,
+    );
+  }
+
+  // Green screen / chroma key / background removal on a clip or overlay.
+  if (!handled) {
+    const chroma = text.match(/\b(green|blue|red|white|black)\s+(?:screen|backdrop|background)\b/);
+    const wantsKey = /\b(green\s*screen|chroma.?key|transparent background|alpha channel|knock out the background|remove (?:the )?background|key out)\b/.test(text);
+    if (chroma || wantsKey) {
+      const color = chroma?.[1] ?? (/\bblue\b/.test(text) ? "blue" : /\bred\b/.test(text) ? "red" : undefined);
+      handle(
+        {
+          type: "chromaKey", target: single,
+          ...(color ? { color } : {}),
+          mode: color ? "chroma" : "auto",
+        },
+        color ? `Keyed the ${color} background out of the selected clip.` : "Removed the background from the selected clip.",
+      );
+    }
+  }
+
+  // Geometric cutout masks.
+  if (!handled && /\b(mask|cutout|shape)\b/.test(text)) {
+    const shapes: [RegExp, MaskShape][] = [
+      [/\bcirc(?:le|ular)\b/, "circle"],
+      [/\brect(?:angle|angular)|square\b/, "rectangle"],
+      [/\bsplit\b/, "split"],
+      [/\bfilmstrip\b/, "filmstrip"],
+      [/\bstar\b/, "star"],
+    ];
+    const mask = shapes.find(([pattern]) => pattern.test(text))?.[1];
+    if (mask) {
+      const off = /\b(remove|clear|turn off|disable|none)\b/.test(text);
+      handle(
+        off ? { type: "clearCutout", target: single }
+            : { type: "cutoutMask", target: single, mask },
+        off ? "Cleared the cutout." : `Applied a ${mask} mask to the selection.`,
+      );
+    }
+  }
+
+  // Transition into a clip, including crossfades and whip pans.
+  if (!handled && (
+    /\b(transition|crossfade|cross fade|dissolve|whip(?:\s+pan)?|light leak|fade between|fade into|fade in between)\b/.test(text) ||
+    /\b(add|put|use|set)\s+(?:a\s+|an\s+)?(?:fade|blur|zoom|slide|wipe|cut)\b/.test(text)
+  )) {
+    const pairs: [RegExp, TransitionType][] = [
+      [/\bcross\s*fade|dissolve\b/, "dissolve"],
+      [/\bwhip(?:\s+pan)?\b/, "whip"],
+      [/\blight\s*leak\b/, "lightLeak"],
+      [/\bblur\b/, "blur"],
+      [/\bzoom\b/, "zoom"],
+      [/\bslide\b/, "slide"],
+      [/\bwipe\b/, "wipe"],
+      [/\bcut\b/, "cut"],
+      [/\bfade\b/, "fade"],
+    ];
+    const kind = pairs.find(([pattern]) => pattern.test(text))?.[1] ?? "fade";
+    const duration = text.match(/\b(?:for|over)\s+(\d+(?:\.\d+)?)\s*(?:s|sec|seconds)?\b/);
+    handle(
+      {
+        type: "transition", kind, target: single,
+        ...(duration ? { duration: Math.max(0, Math.min(2, Number(duration[1]))) } : {}),
+      },
+      `Added a ${kind} transition into the selected clip.`,
+    );
+  }
+
+  // Stackable, renderer-backed effects.
+  if (!handled) {
+    const pairs: [RegExp, EffectType][] = [
+      [/\b(gaussian blur|motion blur|directional blur|blur|soften|soft focus)\b/, /\bmotion|directional/.test(text) ? "motionBlur" : "blur"],
+      [/\b(glow|bloom)\b/, "glow"],
+      [/\bglitch\b/, "glitch"],
+      [/\b(sharpen|crisp)\b/, "sharpen"],
+      [/\b(grain|film texture)\b/, "grain"],
+      [/\bpixelate|mosaic\b/, "pixelate"],
+      [/\bchromatic|rgb split\b/, "chromatic"],
+      [/\bcamera shake|handheld\b/, "cameraShake"],
+      [/\blens flare|\bflare\b/, "lensFlare"],
+      [/\boutline|edge glow\b/, "outline"],
+    ];
+    const effect = pairs.find(([pattern]) => pattern.test(text))?.[1];
+    if (effect) {
+      const mode = /\b(remove|clear|turn off|disable)\b/.test(text) ? "remove" : "add";
+      const amount = text.match(/(\d+(?:\.\d+)?)\s*%|intensity\s+(\d+(?:\.\d+)?)/);
+      const intensity = amount
+        ? Math.min(1, (Number(amount[1] ?? amount[2]) > 1 ? Number(amount[1] ?? amount[2]) / 100 : Number(amount[1] ?? amount[2])))
+        : 0.5;
+      handle(
+        { type: "effect", target: single, effect, mode, intensity },
+        `${mode === "remove" ? "Removed" : "Applied"} ${effect} on the selected clip.`,
+      );
+    }
+  }
+
+  // Keyframes and preset entrance animations.
+  if (!handled && /\b(animate|animation|keyframe|fade in|fade out|slide in|zoom in)\b/.test(text)) {
+    if (/\bkeyframe\b/.test(text)) {
+      const props: [RegExp, KeyframeProperty][] = [
+        [/\bopacity|alpha\b/, "opacity"],
+        [/\bscale|size\b/, "scale"],
+        [/\brotation|rotate\b/, "rotation"],
+        [/\bbrightness|exposure\b/, "brightness"],
+        [/\bcontrast\b/, "contrast"],
+        [/\bsaturation\b/, "saturation"],
+        [/\bblur\b/, "blur"],
+        [/\bvolume\b/, "volume"],
+        [/\bposition x|x position|\bx\b/, "x"],
+        [/\bposition y|y position|\by\b/, "y"],
+      ];
+      const property = props.find(([pattern]) => pattern.test(text))?.[1] ?? "opacity";
+      const at = text.match(/\bat\s+([\d:.]+)/);
+      const value = text.match(/(?:to|value|=)\s*(-?\d+(?:\.\d+)?)/);
+      handle(
+        {
+          type: "keyframe", target: single, property,
+          time: at ? parseTime(at[1]) : core.playhead,
+          value: value ? Number(value[1]) : 1,
+        },
+        `Added an ${property} keyframe at ${at ? parseTime(at[1]).toFixed(1) : core.playhead.toFixed(1)}s.`,
+      );
+    } else {
+      const preset = /\bslide\b/.test(text) ? "slide" : /\bzoom\b/.test(text) ? "zoom" : "fade";
+      handle(
+        { type: "animate", target: single, preset },
+        `Animated the selection with a ${preset} entrance.`,
+      );
+    }
+  }
+
+  // Playback flags: freeze, reverse, loop, speed ramps.
+  if (!handled && /\b(freeze|freeze frame|hold (?:this )?frame|still frame|reverse|backwards|loop|speed ramp|ramp up|ramp down)\b/.test(text)) {
+    if (/\bspeed ramp|ramp up|ramp down\b/.test(text)) {
+      handle(
+        { type: "flags", target: single, patch: { speedRamp: { start: 1, end: /\bramp down|slow\b/.test(text) ? 0.5 : 2 } } },
+        "Added a speed ramp to the selected clip.",
+      );
+    } else {
+      const patch = /\breverse|backwards\b/.test(text)
+        ? { reverse: true }
+        : /\bloop\b/.test(text)
+          ? { loop: true }
+          : { freeze: true };
+      handle(
+        { type: "flags", target: single, patch },
+        patch.reverse ? "Reversed the selected clip." : patch.loop ? "Looped the selected clip." : "Froze the selected clip on its first frame.",
+      );
+    }
+  }
+
+  // Manual colour grade.
+  if (!handled) {
+    const patch: SafeGradePatch = {};
+    if (/\b(warmer|warm up|more warm)\b/.test(text)) patch.temperature = 0.4;
+    else if (/\b(cooler|cool down|more cool)\b/.test(text)) patch.temperature = -0.4;
+    if (/\b(more contrast|contrastier|punch up contrast)\b/.test(text)) patch.contrast = 0.35;
+    if (/\b(brighter|expose up|lift exposure)\b/.test(text)) patch.exposure = 0.3;
+    else if (/\b(darker|expose down|lower exposure)\b/.test(text)) patch.exposure = -0.3;
+    if (/\b(more saturated|boost saturation|vibrant colours|vibrant colors)\b/.test(text)) patch.saturation = 0.35;
+    else if (/\b(desaturate|less saturated|muted colours|muted colors)\b/.test(text)) patch.saturation = -0.35;
+    if (/\b(vignette|dark edges?)\b/.test(text)) patch.vignette = 0.5;
+    if (Object.keys(patch).length > 0) handle({ type: "grade", target: single, patch }, "Applied a colour grade to the selection.");
+  }
+
+  // Frame tools.
+  if (!handled && /\b(reframe|keep (?:the )?subject|vertical crop|auto crop|stabilis|steady|remove shake|reduce shake)\b/.test(text)) {
+    const off = /\b(off|disable|remove|stop)\b/.test(text);
+    if (/\bstabilis|steady|remove shake|reduce shake\b/.test(text)) {
+      handle({ type: "stabilize", target: single, enabled: !off }, off ? "Turned stabilisation off." : "Steadied the selected clip.");
+    } else {
+      handle({ type: "reframe", target: single, enabled: !off }, off ? "Turned auto reframe off." : "Reframed the selection to keep the subject in shot.");
+    }
+  }
+
+  // Blend modes.
+  if (!handled && /\bblend|composite mode\b/.test(text)) {
+    const modes: BlendMode[] = ["multiply", "screen", "overlay", "darken", "lighten", "add", "difference", "normal"];
+    const mode = modes.find((candidate) => new RegExp(`\\b${candidate}\\b`).test(text)) ?? "screen";
+    handle({ type: "blend", target: single, mode }, `Set the selection's blend mode to ${mode}.`);
+  }
+
+  // Audio cleanup.
+  if (!handled && /\b(denoise|noise reduction|clean up (?:the )?audio|remove (?:the )?noise|normali[sz]e (?:the )?audio|loudness)\b/.test(text)) {
+    handle(
+      { type: "audioFX", target: single, patch: { noiseReduction: 0.7, normalize: true } },
+      "Applied noise reduction and loudness normalisation to the audio.",
+    );
+  }
+
+  // Markers.
+  if (!handled && /\b(marker|mark (?:this|the spot)|bookmark)\b/.test(text) && !/\bbeat\b/.test(text)) {
+    const at = text.match(/\bat\s+([\d:.]+)/);
+    const label = prompt.match(/["“']([^"”']{1,40})["”']/)?.[1]
+      ?? prompt.match(/\b(?:called|named|label(?:led)?)\s+([\w\s-]{1,40})/i)?.[1]?.trim()
+      ?? "Marker";
+    handle(
+      { type: "marker", at: at ? parseTime(at[1]) : core.playhead, label },
+      `Added a marker “${label}”.`,
+    );
+  }
+
+  if (handled) {
+    const message = featureMessage ?? "Done.";
+    return { message, commands };
+  }
+
   if (/\b(remove|delete|drop|get rid of)\b/.test(text) && target) {
     commands.push({ type: "remove", target });
   } else if (/\b(duplicate|copy|repeat)\b/.test(text) && target) {
@@ -265,7 +513,7 @@ export function planLocally(prompt: string, core: EditorCore): AssistantReply {
   if (commands.length === 0) {
     return {
       message:
-        "I can split, trim, remove, duplicate, move, merge, select, seek, play, mute, undo/redo, change the frame, apply a filter or speed, add text, rename the project, and export. Try “split at 3”, “make clip 1 black and white”, or “add text Hello at 1 for 2 seconds”.",
+        "I can split, trim, cut a section out, remove, duplicate, move, merge, select, seek, play, mute, undo/redo, change the frame, add text, rename and export. I also drive the visual tools: green screen and shape cutouts, filters, colour grades, effects, transitions, keyframes and animations, freeze/reverse/loop/speed ramps, reframe, stabilisation, blend modes, audio cleanup and markers. Try “green screen clip 1”, “add a dissolve”, “animate clip 1”, or “cut the section out between 2 and 4”.",
       commands: [],
     };
   }

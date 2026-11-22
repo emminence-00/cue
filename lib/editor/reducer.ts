@@ -298,6 +298,50 @@ function applyCore(core: EditorCore, action: EditorAction): EditorCore {
       };
     }
 
+    case "removeRange": {
+      const from = clamp(action.from, 0, total);
+      const to = clamp(action.to, from, total);
+      if (to - from < MIN_CLIP) return core;
+      const segments: QSegment[] = [];
+      const keptIds = new Set<string>();
+      for (const item of items) {
+        if (item.end <= from + 0.0001 || item.start >= to - 0.0001) {
+          segments.push(item.seg);
+          keptIds.add(item.seg.id);
+          continue;
+        }
+        const speed = speedOf(item.seg);
+        const left = Math.min(item.end, from) - item.start;
+        const right = item.end - Math.max(item.start, to);
+        if (left >= MIN_CLIP - 0.0001) {
+          segments.push({ ...item.seg, out: item.seg.in + left * speed });
+          keptIds.add(item.seg.id);
+        }
+        if (right >= MIN_CLIP - 0.0001) {
+          const tail: QSegment = {
+            ...item.seg,
+            id: uid("seg"),
+            in: item.seg.out - right * speed,
+          };
+          segments.push(tail);
+          keptIds.add(tail.id);
+        }
+      }
+      if (segments.length === core.segments.length && segments.every((s, i) => s === core.segments[i])) return core;
+      const removed = new Set(core.segments.filter((s) => !keptIds.has(s.id)).map((s) => s.id));
+      return {
+        ...core,
+        segments,
+        keyframes: dropKeyframes(core.keyframes, removed),
+        transitions: core.transitions.filter(
+          (t) => !removed.has(t.toId) && !(t.fromId && removed.has(t.fromId)),
+        ),
+        selectedId: core.selectedId && keptIds.has(core.selectedId) ? core.selectedId : null,
+        multiSelectedIds: core.multiSelectedIds.filter((id) => keptIds.has(id)),
+        playhead: clamp(core.playhead, 0, Math.max(0, total - (to - from))),
+      };
+    }
+
     case "duplicate": {
       if (!selected || selected.id !== action.id) return core;
       const copy: QSegment = { ...selected, id: uid("seg") };

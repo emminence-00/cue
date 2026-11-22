@@ -9,6 +9,20 @@ import {
 } from "@/lib/quick";
 import { projectDuration } from "@/lib/editor/duration";
 import { MIN_CLIP } from "@/lib/editor/reducer";
+import { DEFAULT_COLOR_GRADE, type ColorGrade } from "@/lib/editor/color";
+import { DEFAULT_CUTOUT, MASKS, type CutoutSettings } from "@/lib/editor/cutout";
+import { DEFAULT_REFRAME, DEFAULT_STABILIZE } from "@/lib/editor/frameTools";
+import {
+  BLEND_MODES,
+  EFFECTS,
+  INTERPOLATIONS,
+  KEYFRAME_PROPERTIES,
+  TRANSITIONS,
+  type ClipEffect,
+  type Interpolation,
+  type KeyframeProperty,
+  type Transition,
+} from "@/lib/editor/effects";
 import type {
   AudioLayer,
   EditorAction,
@@ -16,7 +30,14 @@ import type {
   EditorElement,
 } from "@/lib/editor/types";
 import type { FilterPreset } from "@/lib/editor/presets";
-import type { AssistantCommand, CommandTarget, ResolvedCommand } from "./types";
+import type {
+  AssistantCommand,
+  CommandTarget,
+  ResolvedCommand,
+  SafeAudioFxPatch,
+  SafeFlagPatch,
+  SafeGradePatch,
+} from "./types";
 
 const ASPECT_VALUES = Object.keys(ASPECTS) as QAspect[];
 const ASPECT_ALIASES: Record<string, QAspect> = {
@@ -39,9 +60,152 @@ function resolveAspect(value: string): QAspect | null {
 
 const FILTER_VALUES = new Set(["none", "mono", "film", "cool", "warm", "punch", "soft", "fade"]);
 const ELEMENT_KINDS = new Set(["text", "sticker", "caption", "video", "image"]);
-const ANIMATIONS = new Set(["none", "fade", "slide", "zoom"]);
+const ANIMATIONS = new Set<string>(["none", "fade", "slide", "zoom"]);
+const EFFECT_VALUES = new Set(EFFECTS.map((effect) => effect.id));
+const TRANSITION_VALUES = new Set(TRANSITIONS.map((transition) => transition.id));
+const BLEND_VALUES = new Set(BLEND_MODES.map((mode) => mode.id));
+const MASK_VALUES = new Set(MASKS.map((mask) => mask.id));
+const INTERPOLATION_VALUES = new Set(INTERPOLATIONS.map((mode) => mode.id));
+const RAMP_CURVES = new Set(["montage", "hero", "bullet"]);
+const KEYFRAME_RANGES = new Map<KeyframeProperty, { min: number; max: number }>(
+  KEYFRAME_PROPERTIES.map((property) => [property.id, { min: property.min, max: property.max }]),
+);
 const clamp = (n: number, min: number, max: number) =>
   Math.min(Math.max(n, min), max);
+
+/** Models may emit a named colour, a #rgb or a #rrggbb value. Only hex is stored. */
+function safeColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const value = raw.trim().toLowerCase();
+  const named: Record<string, string> = {
+    green: "#00b140", blue: "#0000ff", red: "#ff0000", white: "#ffffff",
+    black: "#000000", yellow: "#ffff00", magenta: "#ff00ff", cyan: "#00ffff",
+  };
+  if (named[value]) return named[value];
+  if (/^#[0-9a-f]{6}$/.test(value)) return value;
+  if (/^#[0-9a-f]{3}$/.test(value)) {
+    return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`;
+  }
+  return fallback;
+}
+
+type TargetKind = "segment" | "element" | "audio";
+interface ResolvedTarget {
+  id: string;
+  kind: TargetKind;
+  label: string;
+}
+
+/** Resolve a command target across clips, overlays and audio layers. */
+function resolveTarget(core: EditorCore, target: CommandTarget): ResolvedTarget | null {
+  const segment = findSegment(core, target);
+  if (segment) {
+    const clip = core.clips.find((c) => c.id === segment.item.clip.id);
+    return { id: segment.id, kind: "segment", label: clip?.name ?? `clip ${segment.index + 1}` };
+  }
+  const element = findNamed(
+    core.elements,
+    target,
+    core.selectedElementId,
+    (e) => `${e.label} ${e.text ?? ""}`,
+  );
+  if (element) return { id: element.id, kind: "element", label: element.label };
+  const nameOf = (layer: AudioLayer) =>
+    core.clips.find((clip) => clip.id === layer.clipId)?.name ?? layer.id;
+  const audio = findNamed(core.audioLayers, target, core.selectedAudioId, nameOf);
+  if (audio) return { id: audio.id, kind: "audio", label: nameOf(audio) };
+  return null;
+}
+
+function effectsFor(core: EditorCore, target: ResolvedTarget): ClipEffect[] {
+  if (target.kind === "segment") {
+    return core.segments.find((s) => s.id === target.id)?.fx?.effects ?? [];
+  }
+  if (target.kind === "element") {
+    return core.elements.find((e) => e.id === target.id)?.effects ?? [];
+  }
+  return core.audioLayers.find((a) => a.id === target.id)?.effects ?? [];
+}
+
+/** Turn a target-agnostic patch into the reducer action for that target family. */
+function patchAction(target: ResolvedTarget, patch: Record<string, unknown>): EditorAction {
+  if (target.kind === "segment") {
+    return { type: "segmentFX", id: target.id, patch: patch as Partial<SegmentFX> };
+  }
+  if (target.kind === "element") {
+    return { type: "updateElement", id: target.id, patch: patch as Partial<EditorElement> };
+  }
+  return { type: "updateAudioLayer", id: target.id, patch: patch as Partial<AudioLayer> };
+}
+
+function gradeFor(core: EditorCore, target: ResolvedTarget): ColorGrade {
+  const existing =
+    target.kind === "segment"
+      ? core.segments.find((s) => s.id === target.id)?.fx?.grade
+      : target.kind === "element"
+        ? core.elements.find((e) => e.id === target.id)?.grade
+        : undefined;
+  return { ...DEFAULT_COLOR_GRADE, ...(existing ?? {}) };
+}
+
+function safeGrade(patch: SafeGradePatch | undefined, base: ColorGrade): ColorGrade | null {
+  if (!patch || typeof patch !== "object") return null;
+  const grade: ColorGrade = { ...base };
+  const bounds: [keyof SafeGradePatch, number, number][] = [
+    ["exposure", -0.9, 1], ["contrast", -1, 1], ["saturation", -1, 1],
+    ["temperature", -1, 1], ["tint", -1, 1], ["highlights", -1, 1],
+    ["shadows", -1, 1], ["vignette", 0, 1],
+  ];
+  let changed = false;
+  for (const [key, min, max] of bounds) {
+    const value = patch[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      (grade as unknown as Record<string, number>)[key] = clamp(value, min, max);
+      changed = true;
+    }
+  }
+  return changed ? grade : null;
+}
+
+function safeCutout(core: EditorCore, target: ResolvedTarget): CutoutSettings {
+  const existing =
+    target.kind === "segment"
+      ? core.segments.find((s) => s.id === target.id)?.fx?.cutout
+      : target.kind === "element"
+        ? core.elements.find((e) => e.id === target.id)?.cutout
+        : undefined;
+  return { ...DEFAULT_CUTOUT, ...(existing ?? {}), strokes: existing?.strokes ?? [] };
+}
+
+function safeFlags(raw: SafeFlagPatch | undefined): Partial<SegmentFX> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const patch: Partial<SegmentFX> = {};
+  if (typeof raw.freeze === "boolean") patch.freeze = raw.freeze;
+  if (typeof raw.reverse === "boolean") patch.reverse = raw.reverse;
+  if (typeof raw.loop === "boolean") patch.loop = raw.loop;
+  if (raw.rampCurve && RAMP_CURVES.has(raw.rampCurve)) patch.rampCurve = raw.rampCurve;
+  const ramp = raw.speedRamp;
+  if (
+    ramp && typeof ramp === "object" &&
+    typeof ramp.start === "number" && Number.isFinite(ramp.start) &&
+    typeof ramp.end === "number" && Number.isFinite(ramp.end)
+  ) {
+    patch.speedRamp = { start: clamp(ramp.start, 0.1, 4), end: clamp(ramp.end, 0.1, 4) };
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
+function safeAudioFx(raw: SafeAudioFxPatch | undefined): Partial<AudioLayer> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const patch: Partial<AudioLayer> = {};
+  if (typeof raw.noiseReduction === "number" && Number.isFinite(raw.noiseReduction)) {
+    patch.noiseReduction = clamp(raw.noiseReduction, 0, 1);
+  }
+  if (typeof raw.normalize === "boolean") patch.normalize = raw.normalize;
+  if (typeof raw.pitch === "number" && Number.isFinite(raw.pitch)) patch.pitch = clamp(raw.pitch, 0.5, 2);
+  if (typeof raw.ducking === "number" && Number.isFinite(raw.ducking)) patch.ducking = clamp(raw.ducking, 0, 1);
+  return Object.keys(patch).length > 0 ? patch : null;
+}
 
 function findSegment(core: EditorCore, target: CommandTarget) {
   const items = buildTimeline(core.segments, clipMap(core.clips));
@@ -443,6 +607,275 @@ export function resolveCommands(
         const found = findNamed(core.audioLayers, cmd.target, core.selectedAudioId, nameOf);
         if (!found) break;
         out.push({ action: { type: "removeAudioLayer", id: found.id }, label: `Removed audio “${nameOf(found)}”` });
+        break;
+      }
+
+      case "chromaKey":
+      case "cutoutMask":
+      case "clearCutout": {
+        const target = resolveTarget(core, cmd.target);
+        if (!target || target.kind === "audio") break;
+        const cutout = safeCutout(core, target);
+        if (cmd.type === "clearCutout") {
+          out.push({
+            action: { type: "batch", actions: [
+              { type: "select", id: target.id },
+              patchAction(target, { cutout: { ...DEFAULT_CUTOUT } }),
+            ] },
+            label: `Cleared the cutout on ${target.label}`,
+          });
+          break;
+        }
+        if (cmd.type === "chromaKey") {
+          cutout.mode = cmd.mode === "auto" ? "auto" : "chroma";
+          cutout.color = safeColor(cmd.color, cutout.color);
+          if (typeof cmd.strength === "number" && Number.isFinite(cmd.strength)) {
+            cutout.strength = clamp(cmd.strength, 0, 1);
+          }
+        } else {
+          if (!MASK_VALUES.has(cmd.mask)) break;
+          cutout.mask = cmd.mask;
+          if (typeof cmd.feather === "number" && Number.isFinite(cmd.feather)) {
+            cutout.maskFeather = clamp(cmd.feather, 0, 1);
+          }
+        }
+        out.push({
+          action: { type: "batch", actions: [
+            { type: "select", id: target.id },
+            patchAction(target, { cutout }),
+          ] },
+          label: cmd.type === "chromaKey"
+            ? `Keyed the ${cutout.mode === "auto" ? "background" : cutout.color} out of ${target.label}`
+            : `Applied a ${cutout.mask} mask to ${target.label}`,
+        });
+        break;
+      }
+
+      case "transition":
+      case "removeTransition": {
+        const found = findSegment(core, cmd.target);
+        if (!found) break;
+        if (cmd.type === "removeTransition") {
+          const existing = core.transitions.find((t) => t.toId === found.id);
+          if (!existing) break;
+          out.push({ action: { type: "removeTransition", id: existing.id }, label: `Removed transition into clip ${found.index + 1}` });
+          break;
+        }
+        if (!TRANSITION_VALUES.has(cmd.kind)) break;
+        const existing = core.transitions.find((t) => t.toId === found.id);
+        const transition: Transition = {
+          id: existing?.id ?? uid("tr"),
+          fromId: items[found.index - 1]?.seg.id ?? null,
+          toId: found.id,
+          type: cmd.kind,
+          duration: typeof cmd.duration === "number" && Number.isFinite(cmd.duration)
+            ? clamp(cmd.duration, 0, 2)
+            : 0.4,
+          params: existing?.params ?? {},
+        };
+        out.push({
+          action: { type: "addTransition", transition },
+          label: transition.type === "cut"
+            ? `Cut into clip ${found.index + 1}`
+            : `Added ${transition.type} transition into clip ${found.index + 1}`,
+        });
+        break;
+      }
+
+      case "effect": {
+        const target = resolveTarget(core, cmd.target);
+        if (!target || !EFFECT_VALUES.has(cmd.effect)) break;
+        const existing = effectsFor(core, target);
+        const mode = cmd.mode ?? "add";
+        let effects: ClipEffect[];
+        if (mode === "clear") effects = [];
+        else if (mode === "remove") effects = existing.filter((e) => e.type !== cmd.effect);
+        else {
+          const intensity = typeof cmd.intensity === "number" && Number.isFinite(cmd.intensity)
+            ? clamp(cmd.intensity, 0, 1)
+            : 0.5;
+          const current = existing.find((e) => e.type === cmd.effect);
+          effects = current
+            ? existing.map((e) => e.type === cmd.effect ? { ...e, enabled: true, intensity } : e)
+            : [...existing, { id: uid("fx"), type: cmd.effect, enabled: true, intensity, params: {} }];
+        }
+        out.push({
+          action: { type: "batch", actions: [
+            { type: "select", id: target.id },
+            patchAction(target, { effects }),
+          ] },
+          label: `${mode === "clear" ? "Cleared effects on" : mode === "remove" ? `Removed ${cmd.effect} from` : `Applied ${cmd.effect} to`} ${target.label}`,
+        });
+        break;
+      }
+
+      case "keyframe": {
+        const target = resolveTarget(core, cmd.target);
+        const range = KEYFRAME_RANGES.get(cmd.property);
+        if (!target || !range) break;
+        const time = typeof cmd.time === "number" && Number.isFinite(cmd.time)
+          ? clamp(cmd.time, 0, total)
+          : core.playhead;
+        const value = typeof cmd.value === "number" && Number.isFinite(cmd.value)
+          ? clamp(cmd.value, range.min, range.max)
+          : range.min;
+        const rawInterpolation = cmd.interpolation;
+        const interpolation: Interpolation =
+          rawInterpolation && INTERPOLATION_VALUES.has(rawInterpolation)
+            ? rawInterpolation
+            : "easeInOut";
+        out.push({
+          action: { type: "addKeyframe", keyframe: {
+            id: uid("kf"),
+            targetId: target.id,
+            property: cmd.property,
+            time,
+            value,
+            interpolation,
+          } },
+          label: `Animated ${cmd.property} on ${target.label} at ${time.toFixed(1)}s`,
+        });
+        break;
+      }
+
+      case "animate": {
+        const preset = ANIMATIONS.has(cmd.preset) ? cmd.preset : "fade";
+        const element = findNamed(
+          core.elements,
+          cmd.target,
+          core.selectedElementId,
+          (e) => `${e.label} ${e.text ?? ""}`,
+        );
+        if (element) {
+          out.push({
+            action: { type: "updateElement", id: element.id, patch: { animation: preset } },
+            label: `Animated “${element.label}” with ${preset}`,
+          });
+          break;
+        }
+        const found = findSegment(core, cmd.target);
+        if (!found || preset === "none") break;
+        const fx = found.item.seg.fx ?? {};
+        const start = found.item.start;
+        const span = Math.min(0.5, found.item.duration / 2);
+        const kf = (property: KeyframeProperty, time: number, value: number): EditorAction => ({
+          type: "addKeyframe",
+          keyframe: {
+            id: uid("kf"), targetId: found.id, property, time,
+            value, interpolation: "easeOut",
+          },
+        });
+        const actions: EditorAction[] =
+          preset === "fade"
+            ? [kf("opacity", start, 0), kf("opacity", start + span, fx.opacity ?? 1)]
+            : preset === "slide"
+              ? [kf("x", start, clamp((fx.x ?? 0.5) - 0.25, -1, 1)), kf("x", start + span, fx.x ?? 0.5)]
+              : [kf("scale", start, 0.75), kf("scale", start + span, fx.scale ?? 1)];
+        out.push({
+          action: { type: "batch", actions },
+          label: `Animated clip ${found.index + 1} with ${preset}`,
+        });
+        break;
+      }
+
+      case "flags": {
+        const found = findSegment(core, cmd.target);
+        const patch = safeFlags(cmd.patch);
+        if (!found || !patch) break;
+        out.push({
+          action: { type: "batch", actions: [
+            { type: "select", id: found.id },
+            { type: "setSegmentFlags", id: found.id, patch },
+          ] },
+          label: `Updated clip ${found.index + 1} playback flags`,
+        });
+        break;
+      }
+
+      case "grade": {
+        const target = resolveTarget(core, cmd.target);
+        if (!target || target.kind === "audio") break;
+        const grade = safeGrade(cmd.patch, gradeFor(core, target));
+        if (!grade) break;
+        out.push({
+          action: { type: "batch", actions: [
+            { type: "select", id: target.id },
+            patchAction(target, { grade }),
+          ] },
+          label: `Graded ${target.label}`,
+        });
+        break;
+      }
+
+      case "reframe":
+      case "stabilize": {
+        const found = findSegment(core, cmd.target);
+        if (!found) break;
+        const enabled = cmd.enabled !== false;
+        const patch = cmd.type === "reframe"
+          ? { reframe: { ...DEFAULT_REFRAME, ...(found.item.seg.fx?.reframe ?? {}), enabled } }
+          : { stabilize: { ...DEFAULT_STABILIZE, ...(found.item.seg.fx?.stabilize ?? {}), enabled } };
+        out.push({
+          action: { type: "batch", actions: [
+            { type: "select", id: found.id },
+            { type: "setSegmentFlags", id: found.id, patch },
+          ] },
+          label: `${enabled ? "Enabled" : "Disabled"} ${cmd.type} on clip ${found.index + 1}`,
+        });
+        break;
+      }
+
+      case "blend": {
+        const target = resolveTarget(core, cmd.target);
+        if (!target || !BLEND_VALUES.has(cmd.mode)) break;
+        out.push({
+          action: { type: "batch", actions: [
+            { type: "select", id: target.id },
+            patchAction(target, { blend: cmd.mode }),
+          ] },
+          label: `Set ${target.label} blend to ${cmd.mode}`,
+        });
+        break;
+      }
+
+      case "audioFX": {
+        const nameOf = (layer: AudioLayer) =>
+          core.clips.find((c) => c.id === layer.clipId)?.name ?? layer.id;
+        const found = findNamed(core.audioLayers, cmd.target, core.selectedAudioId, nameOf);
+        const patch = safeAudioFx(cmd.patch);
+        if (!found || !patch) break;
+        out.push({
+          action: { type: "updateAudioLayer", id: found.id, patch },
+          label: `Cleaned up audio “${nameOf(found)}”`,
+        });
+        break;
+      }
+
+      case "marker": {
+        const at = typeof cmd.at === "number" && Number.isFinite(cmd.at)
+          ? clamp(cmd.at, 0, total)
+          : core.playhead;
+        const label = String(cmd.label ?? "Marker").trim().slice(0, 40) || "Marker";
+        out.push({
+          action: { type: "addMarker", marker: {
+            id: uid("mk"),
+            time: at,
+            label,
+            ...(safeColor(cmd.color, "") ? { color: safeColor(cmd.color, "") } : {}),
+          } },
+          label: `Added marker “${label}” at ${at.toFixed(1)}s`,
+        });
+        break;
+      }
+
+      case "removeRange": {
+        const from = typeof cmd.from === "number" && Number.isFinite(cmd.from) ? cmd.from : core.playhead;
+        const to = typeof cmd.to === "number" && Number.isFinite(cmd.to) ? cmd.to : total;
+        if (to - from < MIN_CLIP) break;
+        out.push({
+          action: { type: "removeRange", from, to },
+          label: `Removed ${from.toFixed(1)}–${to.toFixed(1)}s from the cut`,
+        });
         break;
       }
 

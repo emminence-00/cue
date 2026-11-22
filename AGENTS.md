@@ -130,6 +130,8 @@ AssistantCommand[] ──► lib/assistant/commands.ts (bounds checks)
 ```
 `prepare` always builds a local plan + media-bin inventory, so every path yields a usable reply. `verify` validates commands against the current snapshot. `useAsset` commands are resolved in-browser into ordinary local clips. The model receives timeline **metadata only**.
 
+The command vocabulary in `lib/assistant/{types,commands,local,prompt}.ts` now covers every local finishing tool, not just trimming: `chromaKey`/`cutoutMask`/`clearCutout` (canvas cutouts), `transition`/`removeTransition`, `effect`, `keyframe`/`animate`, `flags` (freeze/reverse/loop/speed ramp), `grade`, `reframe`/`stabilize`, `blend`, `audioFX`, `marker` and `removeRange`. Each maps to an existing `EditorAction` (one reducer, two surfaces); `removeRange` is a reducer action that lifts a timeline span and closes the gap. Every command must also be understood by the offline planner in `local.ts` and documented in `ASSISTANT_SYSTEM`, or `verify` will reject model replies. Keep describing cutout/grade/reframe/stabilisation as deterministic heuristics, never AI vision.
+
 ### Style prompts (describe it, get the edit)
 `lib/style/{types,catalog,decode,validate,apply}.ts` — a typed request is matched against named grammars (Beluga/Discord, Hype Short, Cinematic Vlog, True Crime, Lo-fi) plus explicit modifiers, shown as a readback, then applied as one `replaceCore`. Unknown styles can be decoded by `/api/style/decode` when a key exists. Text only — no media sent.
 

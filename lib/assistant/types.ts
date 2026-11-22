@@ -1,7 +1,16 @@
 import type { QAspect, SegmentFX } from "@/lib/quick";
-import type { AudioLayer, EditorElement } from "@/lib/editor/types";
+import type { AnimationPreset, AudioLayer, EditorElement } from "@/lib/editor/types";
 import type { EditorAction } from "@/lib/editor/types";
 import type { FilterPreset } from "@/lib/editor/presets";
+import type { ColorGrade } from "@/lib/editor/color";
+import type { MaskShape } from "@/lib/editor/cutout";
+import type {
+  BlendMode,
+  EffectType,
+  Interpolation,
+  KeyframeProperty,
+  TransitionType,
+} from "@/lib/editor/effects";
 import type { AssetKind, AssetResult, AssetSourceId } from "@/lib/assets";
 
 export type { AssetKind } from "@/lib/assets";
@@ -58,6 +67,35 @@ export type SafeFx = Pick<
   "x" | "y" | "scale" | "rotation" | "opacity" | "volume" | "fadeIn" | "fadeOut" | "speed" | "crop"
 > & { filter?: FilterPreset };
 
+/** Flat, bounded subset of a colour grade a model may write in a command. */
+export interface SafeGradePatch {
+  exposure?: number;
+  contrast?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
+  highlights?: number;
+  shadows?: number;
+  vignette?: number;
+}
+
+/** Clip flags that are plain booleans/enums and safe to pass through. */
+export interface SafeFlagPatch {
+  freeze?: boolean;
+  reverse?: boolean;
+  loop?: boolean;
+  speedRamp?: { start: number; end: number };
+  rampCurve?: "montage" | "hero" | "bullet";
+}
+
+/** Audio cleanup controls exposed as real, undoable layer properties. */
+export interface SafeAudioFxPatch {
+  noiseReduction?: number;
+  normalize?: boolean;
+  pitch?: number;
+  ducking?: number;
+}
+
 /** The small, explicit vocabulary the assistant is allowed to use. */
 export type AssistantCommand =
   | { type: "trim"; target: CommandTarget; in?: number; out?: number; shortenBy?: number }
@@ -99,6 +137,56 @@ export type AssistantCommand =
       y?: number;
       volume?: number;
     }
+
+  // ---- compositing & finishing ------------------------------------------
+  /** Chroma key / green-screen removal on a clip or overlay. */
+  | {
+      type: "chromaKey";
+      target: CommandTarget;
+      color?: string;
+      strength?: number;
+      mode?: "chroma" | "auto";
+    }
+  /** Geometric mask (circle, rectangle, split, filmstrip, star). */
+  | { type: "cutoutMask"; target: CommandTarget; mask: MaskShape; feather?: number }
+  | { type: "clearCutout"; target: CommandTarget }
+  /** Transition into a clip, i.e. at the boundary before it. */
+  | { type: "transition"; kind: TransitionType; target: CommandTarget; duration?: number }
+  | { type: "removeTransition"; target: CommandTarget }
+  /** Add, replace, remove or clear a stackable renderer-backed effect. */
+  | {
+      type: "effect";
+      target: CommandTarget;
+      effect: EffectType;
+      intensity?: number;
+      mode?: "add" | "remove" | "clear";
+    }
+  /** Animation keyframe on a clip, overlay or audio layer. */
+  | {
+      type: "keyframe";
+      target: CommandTarget;
+      property: KeyframeProperty;
+      time: number;
+      value: number;
+      interpolation?: Interpolation;
+    }
+  /** Preset entrance animation on an overlay element (opacity keyframes on clips). */
+  | { type: "animate"; target: CommandTarget; preset: AnimationPreset }
+  /** Freeze, reverse, loop and speed-ramp flags. */
+  | { type: "flags"; target: CommandTarget; patch: SafeFlagPatch }
+  /** Manual colour grade. */
+  | { type: "grade"; target: CommandTarget; patch: SafeGradePatch }
+  /** Subject-aware crop and motion-based stabilisation. */
+  | { type: "reframe"; target: CommandTarget; enabled?: boolean }
+  | { type: "stabilize"; target: CommandTarget; enabled?: boolean }
+  /** Blend a clip or overlay with the layers underneath. */
+  | { type: "blend"; target: CommandTarget; mode: BlendMode }
+  /** Audio cleanup on a named audio layer. */
+  | { type: "audioFX"; target: CommandTarget; patch: SafeAudioFxPatch }
+  /** Named marker on the ruler. */
+  | { type: "marker"; at: number; label?: string; color?: string }
+  /** Lift a time range out of the cut and close the gap. */
+  | { type: "removeRange"; from: number; to: number }
   | { type: "undo" }
   | { type: "redo" }
   | { type: "export" };
