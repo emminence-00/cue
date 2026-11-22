@@ -1,5 +1,5 @@
 import type { ServerTTSProviderId } from "@/lib/types";
-import { defaultVoiceFor, serverTtsAvailable } from "./providers";
+import { defaultVoiceFor, serverTtsAvailable, ttsKeyFor } from "./providers";
 import type { CharAlignment } from "./captions";
 
 export interface SpeechRequest {
@@ -39,8 +39,8 @@ async function errorDetail(res: Response, fallback: string) {
 }
 
 async function elevenLabs(req: SpeechRequest): Promise<SpeechResult> {
-  const key = env("ELEVENLABS_API_KEY");
-  if (!key) throw new Error("Add ELEVENLABS_API_KEY to .env.local to use ElevenLabs.");
+  const key = ttsKeyFor("elevenlabs");
+  if (!key) throw new Error("Add an ElevenLabs key in Settings or .env.local to use ElevenLabs.");
   const voice = req.voice || defaultVoiceFor("elevenlabs");
   const model = env("ELEVENLABS_MODEL") || "eleven_multilingual_v2";
   const withTiming = Boolean(req.captions);
@@ -79,8 +79,8 @@ async function elevenLabs(req: SpeechRequest): Promise<SpeechResult> {
 }
 
 async function openAi(req: SpeechRequest): Promise<SpeechResult> {
-  const key = env("OPENAI_API_KEY");
-  if (!key) throw new Error("Add OPENAI_API_KEY to .env.local to use OpenAI speech.");
+  const key = ttsKeyFor("openai");
+  if (!key) throw new Error("Add an OpenAI key in Settings or .env.local to use OpenAI speech.");
   const model = env("OPENAI_TTS_MODEL") || "gpt-4o-mini-tts";
   const voice = req.voice || defaultVoiceFor("openai");
   const style = (req.style || "").trim();
@@ -111,8 +111,8 @@ async function openAi(req: SpeechRequest): Promise<SpeechResult> {
 }
 
 async function gemini(req: SpeechRequest): Promise<SpeechResult> {
-  const key = env("GEMINI_API_KEY") || env("GOOGLE_API_KEY");
-  if (!key) throw new Error("Add GEMINI_API_KEY to .env.local to use Gemini speech.");
+  const key = ttsKeyFor("gemini");
+  if (!key) throw new Error("Add a Gemini key in Settings or .env.local to use Gemini speech.");
   const model = env("GEMINI_TTS_MODEL") || "gemini-3.8-flash-tts";
   const voice = req.voice || defaultVoiceFor("gemini");
   const style = (req.style || "").trim();

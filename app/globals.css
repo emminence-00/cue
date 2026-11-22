@@ -1,26 +1,26 @@
 @import "tailwindcss";
 
 @theme {
-  /* Studio Light: flat monochrome panels, one dark viewer, no decorative colour. */
-  --color-app: #ffffff;
-  --color-surface: #f8f8f8;
-  --color-panel: #f4f4f4;
-  --color-subtle: #eeeeee;
-  --color-line: #e5e5e5;
-  --color-ink: #171717;
-  --color-secondary: #6b6b6b;
-  --color-onactive: #ffffff;
-  --color-viewer: #171717;
-  --color-danger: #b42318;
+  /* Mono Dark: near-black canvas, hairline rules, monochrome ink — no chrome colour. */
+  --color-app: #0c0c0c;
+  --color-surface: #141414;
+  --color-panel: #101010;
+  --color-subtle: #1e1e1e;
+  --color-line: #262626;
+  --color-ink: #f5f5f5;
+  --color-secondary: #a1a1a6;
+  --color-onactive: #0c0c0c;
+  --color-viewer: #000000;
+  --color-danger: #f87171;
 
   /* Legacy aliases still used by the settings/templates screens. */
-  --color-paper: #ffffff;
-  --color-mute: #6b6b6b;
-  --color-raised: #f4f4f4;
-  --color-panel2: #f8f8f8;
-  --color-accent: #171717;
-  --color-warm: #6b6b6b;
-  --color-focus: #171717;
+  --color-paper: #f5f5f5;
+  --color-mute: #8b8b90;
+  --color-raised: #1e1e1e;
+  --color-panel2: #141414;
+  --color-accent: #f5f5f5;
+  --color-warm: #a1a1a6;
+  --color-focus: #f5f5f5;
 
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
@@ -34,7 +34,7 @@
    scrollbars make it obvious which side rail is scrollable on short screens. */
 .editor-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #c9c9c9 transparent;
+  scrollbar-color: #3f3f46 transparent;
   overscroll-behavior: contain;
 }
 .editor-scroll::-webkit-scrollbar {
@@ -46,26 +46,26 @@
 }
 .editor-scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: #c9c9c9;
+  background: #3f3f46;
 }
 .editor-scroll::-webkit-scrollbar-thumb:hover {
-  background: #a3a3a3;
+  background: #52525b;
 }
 
 html,
 body {
   height: 100%;
-  background: #ffffff;
+  background: var(--color-app);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  color-scheme: light;
+  color-scheme: dark;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;
 }
 
 ::selection {
-  background: #171717;
-  color: #ffffff;
+  background: var(--color-ink);
+  color: var(--color-app);
 }
 
 /* Full-bleed NLE shell: one flat surface, divided by 1px rules. */
@@ -101,7 +101,7 @@ body {
 /* Slim, quiet scrollbars that stay visible enough to show what can scroll. */
 html {
   scrollbar-width: thin;
-  scrollbar-color: rgba(23, 23, 23, 0.18) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 ::-webkit-scrollbar {
   width: 6px;
@@ -111,12 +111,12 @@ html {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(23, 23, 23, 0.18);
+  background: rgba(255, 255, 255, 0.18);
   border-radius: 99px;
   border: none;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(23, 23, 23, 0.34);
+  background: rgba(255, 255, 255, 0.32);
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
@@ -139,14 +139,14 @@ input[type="range"]:focus-visible {
   min-height: 32px;
   padding: 0 11px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 2px;
   font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .btn:hover:not(:disabled) {
-  background: var(--color-panel);
+  background: var(--color-subtle);
 }
 .btn:active:not(:disabled) {
   background: var(--color-line);
@@ -160,14 +160,14 @@ input[type="range"]:focus-visible {
   color: var(--color-onactive);
 }
 .btn-primary:hover:not(:disabled) {
-  background: #000000;
+  background: #d4d4d4;
 }
 .btn-primary:active:not(:disabled) {
   background: var(--color-ink);
 }
 .btn-outline {
   border-color: var(--color-line);
-  background: #ffffff;
+  background: transparent;
   color: var(--color-ink);
 }
 .btn-quiet {
@@ -192,12 +192,12 @@ input[type="range"]:focus-visible {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 2px;
   color: var(--color-secondary);
   transition: background-color 120ms ease, color 120ms ease;
 }
 .icon-btn:hover:not(:disabled) {
-  background: var(--color-panel);
+  background: var(--color-subtle);
   color: var(--color-ink);
 }
 .icon-btn[data-active="true"] {
@@ -213,20 +213,20 @@ input[type="range"]:focus-visible {
   width: 100%;
   min-height: 30px;
   padding: 0 9px;
-  background: #ffffff;
+  background: var(--color-app);
   border: 1px solid var(--color-line);
-  border-radius: 4px;
+  border-radius: 2px;
   color: var(--color-ink);
   font-size: 12px;
   outline: none;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .field::placeholder {
-  color: #6b6b6b;
+  color: #6e6e73;
 }
 .field:focus {
-  border-color: #6b6b6b;
-  box-shadow: 0 0 0 2px rgba(23, 23, 23, 0.06);
+  border-color: #52525b;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06);
 }
 textarea.field {
   min-height: 72px;
@@ -251,7 +251,7 @@ textarea.field {
   height: 20px;
   padding: 0 7px;
   border: 1px solid var(--color-line);
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--color-surface);
   color: var(--color-secondary);
   font-size: 10px;
@@ -263,13 +263,13 @@ textarea.field {
   display: inline-flex;
   padding: 2px;
   border: 1px solid var(--color-line);
-  border-radius: 5px;
+  border-radius: 2px;
   background: var(--color-surface);
 }
 .segmented > button {
   height: 24px;
   padding: 0 8px;
-  border-radius: 3px;
+  border-radius: 2px;
   color: var(--color-secondary);
   font-size: 11px;
   font-weight: 550;
@@ -290,7 +290,7 @@ input[type="range"] {
   width: 100%;
   height: 3px;
   border-radius: 99px;
-  background: #d4d4d4;
+  background: #303030;
   cursor: pointer;
 }
 input[type="range"]::-webkit-slider-thumb {
@@ -298,9 +298,9 @@ input[type="range"]::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #171717;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 0 1px #e5e5e5;
+  background: var(--color-ink);
+  border: 2px solid var(--color-app);
+  box-shadow: 0 0 0 1px #3f3f46;
   transition: transform 120ms ease;
 }
 input[type="range"]::-webkit-slider-thumb:hover {
@@ -322,7 +322,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   transition: background-color 120ms ease, color 120ms ease;
 }
 .rail-btn:hover {
-  background: var(--color-panel);
+  background: var(--color-subtle);
   color: var(--color-ink);
 }
 .rail-btn[data-active="true"] {
@@ -341,8 +341,8 @@ input[type="range"]::-webkit-slider-thumb:hover {
   content: "";
   position: absolute;
   inset: 6px;
-  border-radius: 4px;
-  background: var(--color-panel);
+  border-radius: 2px;
+  background: var(--color-subtle);
   z-index: -1;
 }
 
@@ -371,19 +371,19 @@ input[type="range"]::-webkit-slider-thumb:hover {
   text-align: left;
 }
 .section-toggle:hover {
-  background: var(--color-panel);
+  background: var(--color-subtle);
 }
 
 .media-tile {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-line);
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--color-surface);
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 .media-tile:hover {
-  border-color: #a3a3a3;
+  border-color: #52525b;
 }
 .media-tile[data-selected="true"] {
   border-color: var(--color-ink);
@@ -394,15 +394,15 @@ input[type="range"]::-webkit-slider-thumb:hover {
   position: absolute;
   overflow: hidden;
   border: 1px solid var(--color-line);
-  border-radius: 3px;
-  background: #ffffff;
+  border-radius: 2px;
+  background: var(--color-surface);
   color: var(--color-ink);
   cursor: grab;
   user-select: none;
   transition: border-color 100ms ease, filter 100ms ease;
 }
 .timeline-clip:hover {
-  border-color: #a3a3a3;
+  border-color: #52525b;
 }
 .timeline-clip[data-selected="true"] {
   border-color: var(--color-ink);
@@ -416,7 +416,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
 /* Audio lanes carry a quiet waveform grain so they read as real tracks in the
    timeline, not separate panels stuck underneath the video and text lanes. */
 .audio-lane-head {
-  background: linear-gradient(90deg, rgba(163, 163, 163, 0.1), rgba(163, 163, 163, 0.02) 72%, transparent);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.01) 72%, transparent);
 }
 .audio-lane-body {
   background-color: #1a1c1d;
@@ -447,7 +447,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   width: 2px;
   height: 12px;
   border-radius: 2px;
-  background: #171717;
+  background: var(--color-ink);
   transform: translate(-50%, -50%);
   opacity: 0;
   transition: opacity 100ms ease;
@@ -472,7 +472,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #a3a3a3;
+  background: #3f3f46;
 }
 
 @keyframes cue-fade-in {
@@ -494,9 +494,9 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .timeline-clip[data-dragging="true"] {
   z-index: 6;
-  border-color: #171717;
-  filter: brightness(0.98);
-  box-shadow: 0 2px 6px rgba(23, 23, 23, 0.12), inset 0 0 0 1px #171717;
+  border-color: var(--color-ink);
+  filter: brightness(1.1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px var(--color-ink);
 }
 
 .timeline-snap-guide {
@@ -510,18 +510,18 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .timeline-range-handle:hover > span:first-child,
 .timeline-range-handle:focus-visible > span:first-child {
-  background: #171717;
-  box-shadow: 0 0 0 2px rgba(23, 23, 23, 0.12);
+  background: var(--color-ink);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
 }
 
 .keyframe-diamond:hover,
 .keyframe-diamond:focus-visible {
-  background: #171717;
-  box-shadow: 0 0 0 2px rgba(23, 23, 23, 0.12);
+  background: var(--color-ink);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
 }
 
 .timeline-marker:hover {
-  filter: brightness(0.9);
+  filter: brightness(1.25);
 }
 
 /* Tool cursors make the active editing mode visible before clicking. */
@@ -560,23 +560,23 @@ html[data-reduced-motion="true"] *::after {
 }
 
 html[data-contrast="high"] {
-  --color-app: #ffffff;
-  --color-surface: #ffffff;
-  --color-panel: #f4f4f4;
-  --color-subtle: #e5e5e5;
-  --color-line: #171717;
-  --color-ink: #000000;
-  --color-secondary: #171717;
+  --color-app: #000000;
+  --color-surface: #050505;
+  --color-panel: #000000;
+  --color-subtle: #1a1a1a;
+  --color-line: #a1a1a6;
+  --color-ink: #ffffff;
+  --color-secondary: #ffffff;
   --color-viewer: #000000;
-  --color-focus: #000000;
+  --color-focus: #ffffff;
 }
 html[data-contrast="high"] .timeline-clip,
 html[data-contrast="high"] .media-tile,
 html[data-contrast="high"] .chip {
-  border-color: #171717;
+  border-color: #ffffff;
 }
 html[data-contrast="high"] :focus-visible {
-  outline: 3px solid #000000;
+  outline: 3px solid #ffffff;
   outline-offset: 2px;
 }
 
@@ -613,14 +613,14 @@ textarea:focus-visible {
 /* One flat surface for every settings/library card. */
 :where(.card) {
   border: 1px solid var(--color-line);
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--color-surface);
 }
 .card-hover {
   transition: border-color 160ms ease;
 }
 .card-hover:hover {
-  border-color: #a3a3a3;
+  border-color: #52525b;
 }
 :where(.btn-ghost) {
   color: var(--color-secondary);
@@ -636,8 +636,8 @@ textarea:focus-visible {
 
 :where(.dialog-card) {
   border: 1px solid var(--color-line);
-  background: #ffffff;
-  box-shadow: 0 8px 24px rgba(23, 23, 23, 0.08);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 :where(.skip-link) {
   position: fixed;
@@ -645,7 +645,7 @@ textarea:focus-visible {
   left: 8px;
   z-index: 200;
   transform: translateY(-160%);
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--color-ink);
   padding: 10px 16px;
   color: var(--color-onactive);

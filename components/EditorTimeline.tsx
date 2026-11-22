@@ -1068,7 +1068,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
       {/* toolbar */}
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line bg-panel px-3 py-1.5">
         <span className="mr-1 font-mono text-[11px] font-semibold uppercase tracking-wide text-secondary">Timeline</span>
-        <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5" role="group" aria-label="Timeline tools">
+        <div className="flex items-center gap-0.5 rounded-[2px] border border-line bg-surface p-0.5" role="group" aria-label="Timeline tools">
           {TOOL_SWITCH.map((item) => {
             const Icon = item.icon;
             return (
@@ -2166,7 +2166,7 @@ function Clip({
   const peaks = waveformPeaks(clip?.peaks, duration, bars);
   return (
     <div
-      className={`timeline-clip ${variant === "text" ? "!bg-[#e9e9e9] !text-[#171717] !border-[#a3a3a3]" : ""}`}
+      className={`timeline-clip ${variant === "text" ? "!bg-subtle !text-ink !border-line" : ""}`}
       style={{ left, width, top: 4, bottom: 4 }}
       data-selected={selected}
       data-dragging={dragging}
@@ -2210,17 +2210,17 @@ function Clip({
           {peaks.map((peak, i) => (
             <span
               key={i}
-              className="min-w-[1px] flex-1 bg-[#737373]"
+              className="min-w-[1px] flex-1 bg-mute"
               style={{ height: `${Math.max(8, peak * 88)}%` }}
             />
           ))}
         </div>
       )}
-      <span className={`absolute left-2 top-1.5 z-10 max-w-[calc(100%-16px)] truncate text-[10px] font-medium ${variant === "text" ? "text-[#171717]" : "text-ink"}`}>
+      <span className="absolute left-2 top-1.5 z-10 max-w-[calc(100%-16px)] truncate text-[10px] font-medium text-ink">
         {label}
       </span>
       {width > 70 && (
-        <span className="absolute bottom-1 right-1.5 z-10 font-mono text-[8px] text-[#737373]">
+        <span className="absolute bottom-1 right-1.5 z-10 font-mono text-[8px] text-mute">
           {duration.toFixed(1)}s{fade && fade !== "none" ? " · fx" : ""}
         </span>
       )}
@@ -2232,7 +2232,7 @@ function Clip({
             <button
               key={k.id}
               type="button"
-              className="keyframe-diamond absolute top-0 z-20 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-ink bg-white"
+              className="keyframe-diamond absolute top-0 z-20 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-ink bg-ink"
               style={{ left: `${left}%` }}
               title={`${k.property} = ${k.value.toFixed(2)} at ${fmtTime(k.time)}`}
               aria-label={`Keyframe ${k.property} at ${fmtTime(k.time)}`}

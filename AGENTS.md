@@ -17,7 +17,7 @@ Other docs, by purpose:
 | File | Use it for |
 | --- | --- |
 | `README.md` | Product behaviour, feature inventory, keyboard shortcuts, provider setup, current limits |
-| `DESIGN.md` | The "Studio Dark" visual system, layout dimensions, interaction model |
+| `DESIGN.md` | The "Mono Dark" visual system, layout dimensions, interaction model |
 | `lib/ffmpeg/README.md` | The client-only FFmpeg.wasm renderer contract and wiring plan |
 | `.env.example` | Every supported environment variable, with safe defaults |
 
@@ -27,19 +27,19 @@ Only the fenced block above is managed by `next dev`; everything below this line
 
 ## 1. What Cue is
 
-Cue is a **browser-only AI video editor**. The user imports media locally, describes an edit in plain language (or drives the timeline by hand), and Cue rebuilds the timeline in the browser. Nothing uploaded: media pixels never leave the device. AI features are **BYOK / optional** — the deterministic local planner must always produce a working result with no key configured.
+Cue is a **browser-only AI video editor**. The user imports media locally, describes an edit in plain language (or drives the timeline by hand), and Cue rebuilds the timeline in the browser. Cue's server never receives media bytes. The optional **AI Media** panel is the deliberate exception: an explicit button sends a selected still/frame directly from the browser to a user-chosen provider. AI features are **BYOK / optional** — the deterministic local planner and every local tool must work with no key configured.
 
 Stack: Next.js 16 App Router, React 19, TypeScript, Tailwind CSS 4, LangGraph (`@langchain/langgraph`), FFmpeg.wasm for MP4 export. Editor runs at `http://localhost:3200`.
 
 ## 2. Non-negotiable rules
 
-1. **Media bytes stay in the browser.** Server routes may see search queries, metadata, and signed/proxied URLs — never the user's files. Proxies must allowlist hosts, validate redirects, and block loopback/IP literals.
+1. **Media bytes stay in the browser.** Server routes may see search queries, metadata, and signed/proxied URLs — never the user's files. Proxies must allowlist hosts, validate redirects, and block loopback/IP literals. The only outbound image transfer is an explicit AI Media operation, browser → provider, with an in-memory key and no Cue route involved.
 2. **One reducer, two surfaces.** Chat commands and toolbar buttons both dispatch `EditorAction`s into `lib/editor/reducer.ts`. Do not add a second mutation path or mutate `EditorCore` in place.
 3. **Edits are undoable.** Group multi-step operations as one `batch` or one `replaceCore`. Non-editing state (seek, selection, playing) must not be recorded in undo history.
 4. **Offline-first.** Any new AI feature needs a deterministic local fallback. A missing key or failed provider degrades gracefully; it never blocks editing.
 5. **No secrets in the repo.** Keys live in `.env.local` (gitignored), in `.cue/ai-config.json` (gitignored, server-only), or are entered in `/settings`. Never log key material.
 6. **This is Next.js 16.** Check `node_modules/next/dist/docs/` before writing framework code. Do not assume Pages Router APIs, old `next/image` config, or webpack-by-default behaviour.
-7. **Follow the design system.** Read `DESIGN.md` before touching layout or styling: dark monochrome, compact type, no gradients on chrome, no decorative cards.
+7. **Follow the design system.** Read `DESIGN.md` before touching layout or styling: Mono Dark monochrome, compact type, no gradients on chrome, no decorative cards.
 
 ## 3. Run, build, verify
 
@@ -84,9 +84,10 @@ components/
   MotionCatalog.tsx        motion/effect catalogue UI
   AppShell.tsx             top bar, tool rail, panel frame
   editor/                  CanvasStage, PropertiesPanel, Sidebar, Color/Cutout/FrameTools/
-                           Voice/Pilot/Library panels, ui primitives
+                           AIMedia/Voice/Pilot/Library panels, ui primitives
 lib/
   quick.ts                 media types, timeline math, drawing, MIME helpers
+  cloudMedia.ts            browser-direct BYOK image adapters (remove.bg, Stability, OpenAI)
   editor/                  state machine, render, effects, storage, shortcuts, prefs
   assistant/               command vocabulary, local planner, LangGraph, verification
   style/                   named editing grammars: decode → validate → apply
@@ -136,7 +137,11 @@ AssistantCommand[] ──► lib/assistant/commands.ts (bounds checks)
 `lib/reference/link.ts` → `/api/reference` (resolve + same-origin proxy) → `analyze.ts` (sample ≤72 frames locally: cuts, pace, palette, grade, captions, contact sheet) → `buildRebuild` (`replaceCore`). Social sites often block link playback: the local-file drop path is the reliable one. `/api/reference/interpret` optionally names the style from the numbers.
 
 ### Voice
-`lib/voice/*` + `/api/voice` — ElevenLabs / OpenAI / Gemini / browser voice. Generates a real audio clip with timed captions. All TTS settings are user-submitted text; no media uploaded.
+`lib/voice/*` + `/api/voice` — ElevenLabs / OpenAI / Gemini / browser voice. Generates a real audio clip with timed captions. All TTS settings are user-submitted text; no media uploaded. Speech keys may come from `.env.local` or `/settings` (saved server-side in `.cue/ai-config.json`, never returned to the browser); saved keys take precedence.
+
+### Cloud media (optional BYOK)
+
+`lib/cloudMedia.ts` + `components/editor/AIMediaPanel.tsx` — real model calls sent browser-direct to remove.bg, Stability AI and OpenAI Images. Keys live only in React state; no Cue route sees a key or image byte. Every operation is explicit and disclosed; results are decoded by `prepareMediaFile` and inserted as one `batch`. Missing keys disable only the cloud buttons. Do not add automatic uploads or persist these keys.
 
 ### Export
 Canvas `captureStream()` + WebAudio + `MediaRecorder`, with FFmpeg.wasm for MP4 (H.264/AAC). Renders in real time; first export loads a ~31 MB local core. The `lib/ffmpeg/` layer is a separate, dependency-light renderer contract documented in its own README — do not assume it is the live export path.
@@ -153,7 +158,7 @@ Because both surfaces share the reducer, one implementation serves chat and tool
 Add an adapter in `lib/assets/providers.ts`, metadata in `lib/assets.ts`, any URL to the allowlist in `lib/assets/registry.ts`, and a row in the Find panel + `.env.example` + README provider table. Keep downloads behind `/api/assets/download`.
 
 **Add a tool panel**
-Follow `components/editor/` patterns: a focused panel component, state owned by `VideoEditor.tsx` (or a dedicated hook like `useReferenceStudio`), and a tool-rail entry in `AppShell.tsx`/`Sidebar.tsx`. Preserve padding, 10–12px type, and the dark system from `DESIGN.md`.
+Follow `components/editor/` patterns: a focused panel component, state owned by `VideoEditor.tsx` (or a dedicated hook like `useReferenceStudio`), and a tool-rail entry in `AppShell.tsx`/`Sidebar.tsx`. Preserve padding, 10–12px type, and the Mono Dark system from `DESIGN.md`.
 
 **Change export/FFmpeg**
 Read `lib/ffmpeg/README.md` first. Keep execution client-only unless explicitly changing the documented `server-worker` mode. Remember `NEXT_PUBLIC_FFMPEG_CORE_BASE` and the opt-in `FFMPEG_MULTITHREAD=1` isolation headers.

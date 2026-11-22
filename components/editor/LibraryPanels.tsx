@@ -324,10 +324,7 @@ function MediaTile({
       onDoubleClick={onPreview}
       title={`${clip.name} — click to select, Shift-click for a range, drag to a timeline lane`}
     >
-      <div
-        className="relative aspect-[16/10] cursor-pointer overflow-hidden bg-subtle"
-        onDoubleClick={onPreview}
-      >
+      <div className="relative aspect-[16/10] cursor-pointer overflow-hidden bg-subtle">
         {visual}
         <span className="absolute bottom-1 left-1 rounded-sm bg-black/70 px-1 font-mono text-[10px] text-[#f5f5f5]">
           {fmtTime(clip.duration)}
@@ -623,8 +620,8 @@ export function LookToolsPanel({
                   className="mb-1.5 block h-10 w-full border border-line"
                   style={{
                     filter: filter.css,
-                    backgroundColor: "#d4d4d4",
-                    boxShadow: "inset -18px 0 0 #737373",
+                    backgroundColor: "#3f3f46",
+                    boxShadow: "inset -18px 0 0 #1c1c1c",
                   }}
                 />
                 <span className="block text-[10px] font-medium">{filter.name}</span>

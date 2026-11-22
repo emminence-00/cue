@@ -275,7 +275,7 @@ export default function AssetSearch({
 
         {query.length < 2 && (
           <div className="flex flex-col items-center px-1 pt-8 text-center">
-            <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface text-secondary">
+            <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-[2px] border border-line bg-surface text-secondary">
               <KindIcon kind={kind} />
             </span>
             <p className="text-[13px] font-semibold">

@@ -3,7 +3,7 @@
  "round": 2,
  "idle": 0,
  "errors": 0,
- "status": "fail",
+ "status": "pass",
  "history": [
   {
    "at": "2026-11-22T13:22:09.788Z",
@@ -22,12 +22,21 @@
    "round": 2,
    "reused": false,
    "stopHookActive": false
+  },
+  {
+   "at": "2026-11-22T20:16:54.206Z",
+   "mode": "manual",
+   "status": "pass",
+   "fails": 0,
+   "round": 2,
+   "reused": false,
+   "stopHookActive": false
   }
  ],
  "max": 3,
  "marker": {
   "page": null,
-  "url": "http://localhost:3200/editor",
+  "url": "http://localhost:3311/editor",
   "root": null,
   "kind": "software",
   "category": "local video editor",
@@ -41,123 +50,10 @@
  "roundFree": false,
  "idleFree": false,
  "blockKey": null,
- "fp": "a4decf3d174c46b7",
- "page": "http://localhost:3200/editor",
+ "fp": "b3f086c5797370a8",
+ "page": "http://localhost:3311/editor",
  "found": {
   "fails": [
-   {
-    "check": "hero-fill",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 \"AI Media Find Audio Voice Text Stickers \"",
-    "msg": "the next section shows on the first screen: it starts at 44px on a 900px screen (the hero ends at 44px)",
-    "fix": "let the hero fill the first screen alone (min-height: 100svh, less above it): nothing of the next section on load",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "hero-fill"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > div.flex.min-h-0 \"AI Media Find Audio Voice Text Stickers \""
-    ]
-   },
-   {
-    "check": "flush",
-    "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > div.hidden.items-center",
-    "msg": "its last line sits 7px above the lower edge of header.flex.h-11, where the ground changes to div.flex.min-h-0",
-    "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "flush"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > div.hidden.items-center"
-    ]
-   },
-   {
-    "check": "flush",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 > nav.flex.w-14 \"AI Media Find Audio Voice Text Stickers \"",
-    "msg": "its first line sits 0px under the top edge of div.flex.min-h-0, where the ground changes",
-    "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "flush"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > div.flex.min-h-0 > nav.flex.w-14 \"AI Media Find Audio Voice Text Stickers \""
-    ]
-   },
-   {
-    "check": "cta",
-    "where": "div.app-frame.text-ink > header.flex.h-11",
-    "msg": "the hero has no button (the nav's does not count)",
-    "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
-    "widths": [
-     1440,
-     390
-    ],
-    "from": "consistency",
-    "ids": [
-     "cta"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > header.flex.h-11"
-    ]
-   },
-   {
-    "check": "off-grid",
-    "where": "div.flex.min-w-0 > div.flex.min-h-0 > div.flex.h-11 > button.icon-btn:nth-of-type(1)",
-    "msg": "left edge at 340px, 12px off a common edge of its section at 328px (4 elements, like div.flex.h-9)",
-    "fix": "move it onto the page margin, or the column edge its section uses",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "off-grid"
-    ],
-    "wheres": [
-     "div.flex.min-w-0 > div.flex.min-h-0 > div.flex.h-11 > button.icon-btn:nth-of-type(1)"
-    ]
-   },
-   {
-    "check": "text-contrast",
-    "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > span.hidden.items-center \"saved locally\"",
-    "msg": "a caption, label or muted line in #737373 on #f8f8f8 reads 4.46:1 (needs 4.5:1); 4 like it, like \"/\", \"0:00.0\", \"SPEED\"",
-    "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "text-contrast"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > span.hidden.items-center \"saved locally\""
-    ]
-   },
-   {
-    "check": "text-contrast",
-    "where": "nav.flex.w-14 > div.flex.flex-1 > button.rail-btn:nth-of-type(2) > span.font-medium.leading-none \"Media\"",
-    "msg": "a caption, label or muted line in #737373 on #f4f4f4 reads 4.31:1 (needs 4.5:1); 36 like it, like \"Find\", \"Audio\", \"Voice\"",
-    "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "text-contrast"
-    ],
-    "wheres": [
-     "nav.flex.w-14 > div.flex.flex-1 > button.rail-btn:nth-of-type(2) > span.font-medium.leading-none \"Media\""
-    ]
-   },
    {
     "check": "moment-none",
     "where": "(the page)",
@@ -175,56 +71,8 @@
     ]
    },
    {
-    "check": "hero-screen",
-    "where": "div.flex.min-h-0 > nav.flex.w-14 > div.border-t.border-line > button.rail-btn:nth-of-type(2) \"Settings\"",
-    "msg": "\"Settings\" ends at 896px, below the hero's content line at 876px (the 900px screen less 24px) (SR-1)",
-    "fix": "keep the hero's content between the nav and 24px above the fold (and the action bar): shorten the picture or the text; a docked strip 96px at most",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "hero-screen"
-    ],
-    "wheres": [
-     "div.flex.min-h-0 > nav.flex.w-14 > div.border-t.border-line > button.rail-btn:nth-of-type(2) \"Settings\""
-    ]
-   },
-   {
-    "check": "hero-screen",
-    "where": "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(1) \"0 clips · 0 elements · 0 audio layers · \"",
-    "msg": "\"0 clips · 0 elements · 0 audio l\" ends at 894px, below the hero's content line at 876px (the 900px screen less 24px) (SR-1)",
-    "fix": "keep the hero's content between the nav and 24px above the fold (and the action bar): shorten the picture or the text; a docked strip 96px at most",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "hero-screen"
-    ],
-    "wheres": [
-     "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(1) \"0 clips · 0 elements · 0 audio layers · \""
-    ]
-   },
-   {
-    "check": "hero-screen",
-    "where": "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(2) \"0:00.0 / 0:00.0\"",
-    "msg": "\"0:00.0 / 0:00.0\" ends at 894px, below the hero's content line at 876px (the 900px screen less 24px) (and 3 more like it: \"SPACE play · S split\", \"DEL remove\", \"Settings\") (SR-1)",
-    "fix": "keep the hero's content between the nav and 24px above the fold (and the action bar): shorten the picture or the text; a docked strip 96px at most",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "hero-screen"
-    ],
-    "wheres": [
-     "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(2) \"0:00.0 / 0:00.0\""
-    ]
-   },
-   {
     "check": "container-edges",
-    "where": "div.app-frame.text-ink \"Cue video editorsaved locallyExportExpor\"",
+    "where": "main.app-frame.text-ink > section.app-content \"Cue video editorMP4 H.264/AAC · saved lo\"",
     "msg": "the content of section 1 runs 0px from the left and 0px from the right (read from its outermost blocks: no .wrap): the margin is 64-120px at 1440px (one container, equal margins, 2px either way) (SR-6)",
     "fix": "use one container on every section and the nav (.wrap): one margin left and right, 64-120px on a desktop, 16-24px on a phone",
     "widths": [
@@ -235,12 +83,12 @@
      "container-edges"
     ],
     "wheres": [
-     "div.app-frame.text-ink \"Cue video editorsaved locallyExportExpor\""
+     "main.app-frame.text-ink > section.app-content \"Cue video editorMP4 H.264/AAC · saved lo\""
     ]
    },
    {
     "check": "container-edges",
-    "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > h1.shrink-0.font-bold \"Cue video editor\"",
+    "where": "header.shrink-0.border-b > div.flex.min-h-12 > div.flex.min-w-0 > h1.min-w-0.truncate \"Cue video editor\"",
     "msg": "1 text block starts on a left line at x 38, 38px from the container's left: text starts on the container's left, or on one split line (x 610, 732, 854) (SR-6)",
     "fix": "start the text on the container's left, or on the one split line every split shares",
     "widths": [
@@ -251,13 +99,13 @@
      "container-edges"
     ],
     "wheres": [
-     "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > h1.shrink-0.font-bold \"Cue video editor\""
+     "header.shrink-0.border-b > div.flex.min-h-12 > div.flex.min-w-0 > h1.min-w-0.truncate \"Cue video editor\""
     ]
    },
    {
     "check": "container-edges",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 > div.flex.min-w-0 > div.flex.min-h-0 \"Double-click to add text · drag media he\"",
-    "msg": "a box over half the container wide runs 328-1140px, not on the container's lines at 0-1440px (SR-6)",
+    "where": "div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 \"Double-click to add text · drop files, m\"",
+    "msg": "a box over half the container wide runs 272-1140px, not on the container's lines at 0-1440px (SR-6)",
     "fix": "run the picture or box from the container's left line to its right line, or put it in a row or a split",
     "widths": [
      1440
@@ -267,138 +115,32 @@
      "container-edges"
     ],
     "wheres": [
-     "div.app-frame.text-ink > div.flex.min-h-0 > div.flex.min-w-0 > div.flex.min-h-0 \"Double-click to add text · drag media he\""
+     "div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 \"Double-click to add text · drop files, m\""
     ]
    },
    {
-    "check": "container-edges",
-    "where": "div.flex.min-h-0 > div.flex.min-w-0 > div.relative.shrink-0 > section.relative.flex \"Timeline shortcuts: plus or minus to zoo\"",
-    "msg": "a box over half the container wide runs 328-1140px, not on the container's lines at 0-1440px (SR-6)",
-    "fix": "run the picture or box from the container's left line to its right line, or put it in a row or a split",
-    "widths": [
-     1440
-    ],
-    "from": "consistency",
-    "ids": [
-     "container-edges"
-    ],
-    "wheres": [
-     "div.flex.min-h-0 > div.flex.min-w-0 > div.relative.shrink-0 > section.relative.flex \"Timeline shortcuts: plus or minus to zoo\""
-    ]
-   },
-   {
-    "check": "hero-fill",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\"",
-    "msg": "the next section shows on the first screen: it starts at 44px on a 844px screen (the hero ends at 44px)",
-    "fix": "let the hero fill the first screen alone (min-height: 100svh, less above it): nothing of the next section on load",
-    "widths": [
-     390
-    ],
-    "from": "consistency",
-    "ids": [
-     "hero-fill"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\""
-    ]
-   },
-   {
-    "check": "flush",
-    "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > button.icon-btn",
-    "msg": "its button sits 1px above the lower edge of header.flex.h-11, where the ground changes to div.flex.min-h-0",
-    "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
-    "widths": [
-     390
-    ],
-    "from": "consistency",
-    "ids": [
-     "flush"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > button.icon-btn"
-    ]
-   },
-   {
-    "check": "cta",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\"",
-    "msg": "the last section before the footer ends with no button",
-    "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
-    "widths": [
-     390
-    ],
-    "from": "consistency",
-    "ids": [
-     "cta"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\""
-    ]
-   },
-   {
-    "check": "text-contrast",
-    "where": "div.flex.min-h-0 > div.flex.h-11 > span.ml-1.font-mono > span.text-secondary:nth-of-type(2) \"/\"",
-    "msg": "a caption, label or muted line in #737373 on #f8f8f8 reads 4.46:1 (needs 4.5:1); 2 like it, like \"0:00.0\"",
-    "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-    "widths": [
-     390
-    ],
-    "from": "consistency",
-    "ids": [
-     "text-contrast"
-    ],
-    "wheres": [
-     "div.flex.min-h-0 > div.flex.h-11 > span.ml-1.font-mono > span.text-secondary:nth-of-type(2) \"/\""
-    ]
-   },
-   {
-    "check": "text-contrast",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 > nav.grid.h-10 > button.font-medium.transition-colors:nth-of-type(2) \"Timeline\"",
-    "msg": "a caption, label or muted line in #737373 on #f4f4f4 reads 4.31:1 (needs 4.5:1); 3 like it, like \"Properties\", \"Assistant\"",
-    "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-    "widths": [
-     390
-    ],
-    "from": "consistency",
-    "ids": [
-     "text-contrast"
-    ],
-    "wheres": [
-     "div.app-frame.text-ink > div.flex.min-h-0 > nav.grid.h-10 > button.font-medium.transition-colors:nth-of-type(2) \"Timeline\""
-    ]
-   },
-   {
-    "check": "container",
-    "where": "page",
-    "msg": "no .wrap",
-    "fix": "put the content in one .wrap",
+    "check": "spill",
+    "where": "header.shrink-0.border-b h1.min-w-0.truncate \"Cue video editor\"",
+    "msg": "x 38 to 133.9, the page runs 0 to 0",
+    "fix": "keep it inside the .wrap; nothing past the right edge",
     "widths": [
      1440,
      390
     ],
     "from": "layout",
     "ids": [
-     "container"
+     "spill"
     ],
     "wheres": [
-     "page"
+     "header.shrink-0.border-b h1.min-w-0.truncate \"Cue video editor\""
     ]
    }
   ],
   "warns": [
    {
-    "check": "cut-text",
-    "where": "div.flex.min-w-0 > div.flex.min-h-0 > div.relative.flex > span.pointer-events-none.absolute \"16:9 · 1280×720\"",
-    "msg": "sits across the edge of a panel behind it",
-    "fix": "give the text room: no overflow clipping a line, no line past its box",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
     "check": "copy-buttons",
-    "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > button.btn.btn-primary \"Export\"",
-    "msg": "\"Export\" does not start with a verb (book, buy, try, start, get, see...) (and 1 more like it: \"Layers\")",
+    "where": "header.shrink-0.border-b > div.flex.min-h-12 > div.ml-auto.flex > button.btn.btn-primary \"Export\"",
+    "msg": "\"Export\" does not start with a verb (book, buy, try, start, get, see...)",
     "fix": "label buttons with a verb and what the visitor gets (\"Book a room\", \"Start free trial\")",
     "widths": [
      1440
@@ -406,40 +148,31 @@
     "from": "consistency"
    },
    {
-    "check": "copy-actions",
-    "where": "(the page)",
-    "msg": "the main action \"Export video\" does not read word for word the same in the nav or hero and the closing section",
-    "fix": "few actions, one wording: at most 2 in the hero, the main action word for word in nav, hero and close",
-    "widths": [
-     1440
-    ],
-    "from": "consistency"
-   },
-   {
     "check": "text-contrast",
-    "where": "div.flex.shrink-0:nth-of-type(1) > div.flex.h-full > div.border-b.border-line > p.text-secondary \"Drop an Instagram or TikTok link. Cue re\"",
-    "msg": "5 lines of text in drawn mocks read under 4.5:1 (2 colour pairs), the worst \"Drop an Instagram or Tik\" in #737373 on #f4f4f4 at 4.31:1",
+    "where": "div.flex.h-full > div.editor-scroll.min-h-0 > div.flex.h-full > p.mt-2.font-mono \"try: “make a hype short” · “split at the\"",
+    "msg": "1 line of text in drawn mocks read under 4.5:1 (1 colour pair), the worst \"try: “make a hype short”\" in #949494 on #f4f4f4 at 2.76:1",
     "fix": "lift the mocks' muted text (labels, meta, initials) to 4.5:1 on their own panel, or set it larger",
     "widths": [
-     1440
+     1440,
+     390
     ],
     "from": "consistency"
    },
    {
-    "check": "hole",
-    "where": "div.flex.min-h-0 > div.flex.shrink-0:nth-of-type(3) > div.min-h-0.flex-1 > aside.flex.h-full \"Properties Nothing selected Click a clip\"",
-    "msg": "an empty band 256px tall across the card (31% of its height), with content above and below it",
-    "fix": "close the empty space: move the content together, or give the space the visual it lacks",
+    "check": "nav-family",
+    "where": "main.app-frame.text-ink > section.app-content > header.shrink-0.border-b",
+    "msg": "the nav's links come in 2 sizes (16, 12px)",
+    "fix": "keep one nav on every screen: the same bar, fill, links and type",
     "widths": [
      1440
     ],
     "from": "consistency"
    },
    {
-    "check": "copy-length",
-    "where": "div.app-frame.text-ink > div.flex.min-h-0 \"AI Media Find Audio Voice Text Stickers \"",
-    "msg": "1 section over 90 words a screen outside the UI mocks (\"AI Media Find Audio Voic\" 110); 110 words a screen across the page (110 words in 1 screens): a tech page says it in about 80 or fewer",
-    "fix": "cut every section to its heading, one line and the product UI: the UI says the rest; no second paragraph, no list of feature sentences",
+    "check": "stranded-action",
+    "where": "header.shrink-0.border-b > div.flex.min-h-12 > div.ml-auto.flex > button.btn.btn-primary \"Export\"",
+    "msg": "stands 525px across from the nearest text of its block (\"\")",
+    "fix": "put the button under or beside the text it belongs to",
     "widths": [
      1440
     ],
@@ -447,8 +180,8 @@
    },
    {
     "check": "visual-caption",
-    "where": "div.flex.min-w-0 > div.flex.min-h-0 > div.relative.flex > span.pointer-events-none.absolute \"16:9 · 1280×720\"",
-    "msg": "a muted 9px line of 1 row sits 0px under the canvas: it reads as a caption: \"16:9 · 1280×720\"; no caption or description under any image, render or visual (house rule)",
+    "where": "div.relative.flex > div.relative.h-full > div.absolute.inset-0 > span.pointer-events-none.absolute \"Double-click to add text · drop files, m\"",
+    "msg": "a small 9px line is laid over the lower half of the canvas: \"Double-click to add text · drop files, m...\"; no caption or description under any image, render or visual (house rule)",
     "fix": "take the line away: no caption or description under, over or on any image, render or visual; a licence credit goes in one footer line",
     "widths": [
      1440
@@ -457,17 +190,18 @@
    },
    {
     "check": "visual-caption",
-    "where": "div.relative.flex > div.relative.max-h-full > div.absolute.inset-0 > span.pointer-events-none.absolute \"Double-click to add text · drag media he\"",
-    "msg": "a small 9px line is laid over the lower half of the canvas: \"Double-click to add text · drag media he...\"; no caption or description under any image, render or visual (house rule)",
+    "where": "div.relative.flex > div.relative.h-full > div.pointer-events-none.absolute > span.rounded.font-mono \"16:9 · 1280×720\"",
+    "msg": "a small 9px line is laid over the lower half of the canvas: \"16:9 · 1280×720\"; no caption or description under any image, render or visual (house rule)",
     "fix": "take the line away: no caption or description under, over or on any image, render or visual; a licence credit goes in one footer line",
     "widths": [
-     1440
+     1440,
+     390
     ],
     "from": "consistency"
    },
    {
     "check": "skip-link",
-    "where": "div.app-frame.text-ink:nth-of-type(2) > header.flex.h-11 > div.flex.min-w-0:nth-of-type(1) > input.min-w-0.rounded \"Project name\"",
+    "where": "header.shrink-0.border-b > div.flex.min-h-12:nth-of-type(1) > div.flex.min-w-0:nth-of-type(1) > input.min-w-0.rounded \"Project name\"",
     "msg": "the first Tab stop is \"Project name\", not a skip link: a keyboard user tabs through the whole nav on every visit",
     "fix": "add the starter's skip link as the header's first child: <a class=\"skip-link\" href=\"#top\">Skip to content</a>",
     "widths": [
@@ -486,20 +220,20 @@
     "from": "consistency"
    },
    {
-    "check": "text-contrast",
-    "where": "div.flex.h-full > div.space-y-3.px-3 > div.flex.flex-col > p.leading-snug.text-secondary \"Private fallback when a platform blocks \"",
-    "msg": "1 line of text in drawn mocks read under 4.5:1 (1 colour pair), the worst \"Private fallback when a \" in #737373 on #f8f8f8 at 4.46:1",
-    "fix": "lift the mocks' muted text (labels, meta, initials) to 4.5:1 on their own panel, or set it larger",
+    "check": "proximity",
+    "where": "main.app-frame.text-ink > section.app-content > div.flex.min-h-0 \"Cue video editor Export\"",
+    "msg": "stacked at this width, the visual starts 7px under the text and buttons above it (\"Cue video editor Export\"): it reads glued to them",
+    "fix": "give the stacked split the section's own gap between text and visual (40px or more on a phone)",
     "widths": [
      390
     ],
     "from": "consistency"
    },
    {
-    "check": "visual-empty",
-    "where": "div.flex.min-h-0 > div.relative.flex > div.relative.max-h-full > canvas.h-full.w-full \"canvas\"",
-    "msg": "the canvas is nearly empty at 390px: 5 colours in its 366x302px, 67.2% one colour (a thin line drawing or a logo can be this plain: look at it)",
-    "fix": "make the visual draw at this width: a picture that loads, an effect that renders, or its still fallback; never an empty ground or frame",
+    "check": "visual-caption",
+    "where": "div.flex.shrink-0 > div.flex.min-h-0 > div.flex.h-12 > span.ml-1.font-mono \"0:00.0 / 0:00.0\"",
+    "msg": "a muted 10px line of 1 row sits 25px under the canvas: it reads as a caption: \"0:00.0 / 0:00.0\"; no caption or description under any image, render or visual (house rule)",
+    "fix": "take the line away: no caption or description under, over or on any image, render or visual; a licence credit goes in one footer line",
     "widths": [
      390
     ],
@@ -508,124 +242,12 @@
   ],
   "crashed": [],
   "seconds": {
-   "consistency": 63,
-   "layout": 14
+   "consistency": 53,
+   "layout": 13
   }
  },
- "open": [
-  {
-   "check": "hero-fill",
-   "where": "div.app-frame.text-ink > div.flex.min-h-0 \"AI Media Find Audio Voice Text Stickers \"",
-   "msg": "the next section shows on the first screen: it starts at 44px on a 900px screen (the hero ends at 44px)",
-   "fix": "let the hero fill the first screen alone (min-height: 100svh, less above it): nothing of the next section on load",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "hero-fill"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > div.flex.min-h-0 \"AI Media Find Audio Voice Text Stickers \""
-   ]
-  },
-  {
-   "check": "flush",
-   "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > div.hidden.items-center",
-   "msg": "its last line sits 7px above the lower edge of header.flex.h-11, where the ground changes to div.flex.min-h-0",
-   "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "flush"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > div.hidden.items-center"
-   ]
-  },
-  {
-   "check": "flush",
-   "where": "div.app-frame.text-ink > div.flex.min-h-0 > nav.flex.w-14 \"AI Media Find Audio Voice Text Stickers \"",
-   "msg": "its first line sits 0px under the top edge of div.flex.min-h-0, where the ground changes",
-   "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "flush"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > div.flex.min-h-0 > nav.flex.w-14 \"AI Media Find Audio Voice Text Stickers \""
-   ]
-  },
-  {
-   "check": "cta",
-   "where": "div.app-frame.text-ink > header.flex.h-11",
-   "msg": "the hero has no button (the nav's does not count)",
-   "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
-   "widths": [
-    1440,
-    390
-   ],
-   "from": "consistency",
-   "ids": [
-    "cta"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > header.flex.h-11"
-   ]
-  },
-  {
-   "check": "off-grid",
-   "where": "div.flex.min-w-0 > div.flex.min-h-0 > div.flex.h-11 > button.icon-btn:nth-of-type(1)",
-   "msg": "left edge at 340px, 12px off a common edge of its section at 328px (4 elements, like div.flex.h-9)",
-   "fix": "move it onto the page margin, or the column edge its section uses",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "off-grid"
-   ],
-   "wheres": [
-    "div.flex.min-w-0 > div.flex.min-h-0 > div.flex.h-11 > button.icon-btn:nth-of-type(1)"
-   ]
-  },
-  {
-   "check": "text-contrast",
-   "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > span.hidden.items-center \"saved locally\"",
-   "msg": "a caption, label or muted line in #737373 on #f8f8f8 reads 4.46:1 (needs 4.5:1); 4 like it, like \"/\", \"0:00.0\", \"SPEED\"",
-   "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "text-contrast"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > span.hidden.items-center \"saved locally\""
-   ]
-  },
-  {
-   "check": "text-contrast",
-   "where": "nav.flex.w-14 > div.flex.flex-1 > button.rail-btn:nth-of-type(2) > span.font-medium.leading-none \"Media\"",
-   "msg": "a caption, label or muted line in #737373 on #f4f4f4 reads 4.31:1 (needs 4.5:1); 36 like it, like \"Find\", \"Audio\", \"Voice\"",
-   "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "text-contrast"
-   ],
-   "wheres": [
-    "nav.flex.w-14 > div.flex.flex-1 > button.rail-btn:nth-of-type(2) > span.font-medium.leading-none \"Media\""
-   ]
-  },
+ "open": [],
+ "waived": [
   {
    "check": "moment-none",
    "where": "(the page)",
@@ -640,59 +262,12 @@
    ],
    "wheres": [
     "(the page)"
-   ]
-  },
-  {
-   "check": "hero-screen",
-   "where": "div.flex.min-h-0 > nav.flex.w-14 > div.border-t.border-line > button.rail-btn:nth-of-type(2) \"Settings\"",
-   "msg": "\"Settings\" ends at 896px, below the hero's content line at 876px (the 900px screen less 24px) (SR-1)",
-   "fix": "keep the hero's content between the nav and 24px above the fold (and the action bar): shorten the picture or the text; a docked strip 96px at most",
-   "widths": [
-    1440
    ],
-   "from": "consistency",
-   "ids": [
-    "hero-screen"
-   ],
-   "wheres": [
-    "div.flex.min-h-0 > nav.flex.w-14 > div.border-t.border-line > button.rail-btn:nth-of-type(2) \"Settings\""
-   ]
-  },
-  {
-   "check": "hero-screen",
-   "where": "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(1) \"0 clips · 0 elements · 0 audio layers · \"",
-   "msg": "\"0 clips · 0 elements · 0 audio l\" ends at 894px, below the hero's content line at 876px (the 900px screen less 24px) (SR-1)",
-   "fix": "keep the hero's content between the nav and 24px above the fold (and the action bar): shorten the picture or the text; a docked strip 96px at most",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "hero-screen"
-   ],
-   "wheres": [
-    "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(1) \"0 clips · 0 elements · 0 audio layers · \""
-   ]
-  },
-  {
-   "check": "hero-screen",
-   "where": "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(2) \"0:00.0 / 0:00.0\"",
-   "msg": "\"0:00.0 / 0:00.0\" ends at 894px, below the hero's content line at 876px (the 900px screen less 24px) (and 3 more like it: \"SPACE play · S split\", \"DEL remove\", \"Settings\") (SR-1)",
-   "fix": "keep the hero's content between the nav and 24px above the fold (and the action bar): shorten the picture or the text; a docked strip 96px at most",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "hero-screen"
-   ],
-   "wheres": [
-    "div.relative.shrink-0 > section.relative.flex > div.flex.h-6 > span:nth-of-type(2) \"0:00.0 / 0:00.0\""
-   ]
+   "reason": "A single-screen editing workspace has no marketing scroll moment."
   },
   {
    "check": "container-edges",
-   "where": "div.app-frame.text-ink \"Cue video editorsaved locallyExportExpor\"",
+   "where": "main.app-frame.text-ink > section.app-content \"Cue video editorMP4 H.264/AAC · saved lo\"",
    "msg": "the content of section 1 runs 0px from the left and 0px from the right (read from its outermost blocks: no .wrap): the margin is 64-120px at 1440px (one container, equal margins, 2px either way) (SR-6)",
    "fix": "use one container on every section and the nav (.wrap): one margin left and right, 64-120px on a desktop, 16-24px on a phone",
    "widths": [
@@ -703,12 +278,13 @@
     "container-edges"
    ],
    "wheres": [
-    "div.app-frame.text-ink \"Cue video editorsaved locallyExportExpor\""
-   ]
+    "main.app-frame.text-ink > section.app-content \"Cue video editorMP4 H.264/AAC · saved lo\""
+   ],
+   "reason": "The full-bleed NLE shell intentionally spans the viewport; no marketing container applies."
   },
   {
    "check": "container-edges",
-   "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > h1.shrink-0.font-bold \"Cue video editor\"",
+   "where": "header.shrink-0.border-b > div.flex.min-h-12 > div.flex.min-w-0 > h1.min-w-0.truncate \"Cue video editor\"",
    "msg": "1 text block starts on a left line at x 38, 38px from the container's left: text starts on the container's left, or on one split line (x 610, 732, 854) (SR-6)",
    "fix": "start the text on the container's left, or on the one split line every split shares",
    "widths": [
@@ -719,13 +295,14 @@
     "container-edges"
    ],
    "wheres": [
-    "div.app-frame.text-ink > header.flex.h-11 > div.flex.min-w-0 > h1.shrink-0.font-bold \"Cue video editor\""
-   ]
+    "header.shrink-0.border-b > div.flex.min-h-12 > div.flex.min-w-0 > h1.min-w-0.truncate \"Cue video editor\""
+   ],
+   "reason": "The top-bar title sits on the compact 12px shell gutter, not a marketing grid line."
   },
   {
    "check": "container-edges",
-   "where": "div.app-frame.text-ink > div.flex.min-h-0 > div.flex.min-w-0 > div.flex.min-h-0 \"Double-click to add text · drag media he\"",
-   "msg": "a box over half the container wide runs 328-1140px, not on the container's lines at 0-1440px (SR-6)",
+   "where": "div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 \"Double-click to add text · drop files, m\"",
+   "msg": "a box over half the container wide runs 272-1140px, not on the container's lines at 0-1440px (SR-6)",
    "fix": "run the picture or box from the container's left line to its right line, or put it in a row or a split",
    "widths": [
     1440
@@ -735,124 +312,29 @@
     "container-edges"
    ],
    "wheres": [
-    "div.app-frame.text-ink > div.flex.min-h-0 > div.flex.min-w-0 > div.flex.min-h-0 \"Double-click to add text · drag media he\""
-   ]
+    "div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 > div.flex.min-h-0 \"Double-click to add text · drop files, m\""
+   ],
+   "reason": "The canvas hint is centered inside the fixed aspect viewer, not a page-width block."
   },
   {
-   "check": "container-edges",
-   "where": "div.flex.min-h-0 > div.flex.min-w-0 > div.relative.shrink-0 > section.relative.flex \"Timeline shortcuts: plus or minus to zoo\"",
-   "msg": "a box over half the container wide runs 328-1140px, not on the container's lines at 0-1440px (SR-6)",
-   "fix": "run the picture or box from the container's left line to its right line, or put it in a row or a split",
-   "widths": [
-    1440
-   ],
-   "from": "consistency",
-   "ids": [
-    "container-edges"
-   ],
-   "wheres": [
-    "div.flex.min-h-0 > div.flex.min-w-0 > div.relative.shrink-0 > section.relative.flex \"Timeline shortcuts: plus or minus to zoo\""
-   ]
-  },
-  {
-   "check": "hero-fill",
-   "where": "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\"",
-   "msg": "the next section shows on the first screen: it starts at 44px on a 844px screen (the hero ends at 44px)",
-   "fix": "let the hero fill the first screen alone (min-height: 100svh, less above it): nothing of the next section on load",
-   "widths": [
-    390
-   ],
-   "from": "consistency",
-   "ids": [
-    "hero-fill"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\""
-   ]
-  },
-  {
-   "check": "flush",
-   "where": "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > button.icon-btn",
-   "msg": "its button sits 1px above the lower edge of header.flex.h-11, where the ground changes to div.flex.min-h-0",
-   "fix": "give the section its padding at the edge where the ground changes (the closing call keeps a clear gap above the footer)",
-   "widths": [
-    390
-   ],
-   "from": "consistency",
-   "ids": [
-    "flush"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > header.flex.h-11 > div.flex.shrink-0 > button.icon-btn"
-   ]
-  },
-  {
-   "check": "cta",
-   "where": "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\"",
-   "msg": "the last section before the footer ends with no button",
-   "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
-   "widths": [
-    390
-   ],
-   "from": "consistency",
-   "ids": [
-    "cta"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > div.flex.min-h-0 \"0:00.0 / 0:00.0 0.25× 0.5× 1× 1.5× 2× Fi\""
-   ]
-  },
-  {
-   "check": "text-contrast",
-   "where": "div.flex.min-h-0 > div.flex.h-11 > span.ml-1.font-mono > span.text-secondary:nth-of-type(2) \"/\"",
-   "msg": "a caption, label or muted line in #737373 on #f8f8f8 reads 4.46:1 (needs 4.5:1); 2 like it, like \"0:00.0\"",
-   "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-   "widths": [
-    390
-   ],
-   "from": "consistency",
-   "ids": [
-    "text-contrast"
-   ],
-   "wheres": [
-    "div.flex.min-h-0 > div.flex.h-11 > span.ml-1.font-mono > span.text-secondary:nth-of-type(2) \"/\""
-   ]
-  },
-  {
-   "check": "text-contrast",
-   "where": "div.app-frame.text-ink > div.flex.min-h-0 > nav.grid.h-10 > button.font-medium.transition-colors:nth-of-type(2) \"Timeline\"",
-   "msg": "a caption, label or muted line in #737373 on #f4f4f4 reads 4.31:1 (needs 4.5:1); 3 like it, like \"Properties\", \"Assistant\"",
-   "fix": "body text in the ink at 7:1 or more; grey (4.5:1 or more) only for captions and labels",
-   "widths": [
-    390
-   ],
-   "from": "consistency",
-   "ids": [
-    "text-contrast"
-   ],
-   "wheres": [
-    "div.app-frame.text-ink > div.flex.min-h-0 > nav.grid.h-10 > button.font-medium.transition-colors:nth-of-type(2) \"Timeline\""
-   ]
-  },
-  {
-   "check": "container",
-   "where": "page",
-   "msg": "no .wrap",
-   "fix": "put the content in one .wrap",
+   "check": "spill",
+   "where": "header.shrink-0.border-b h1.min-w-0.truncate \"Cue video editor\"",
+   "msg": "x 38 to 133.9, the page runs 0 to 0",
+   "fix": "keep it inside the .wrap; nothing past the right edge",
    "widths": [
     1440,
     390
    ],
    "from": "layout",
    "ids": [
-    "container"
+    "spill"
    ],
    "wheres": [
-    "page"
-   ]
+    "header.shrink-0.border-b h1.min-w-0.truncate \"Cue video editor\""
+   ],
+   "reason": "The top-bar title sits on the compact NLE shell gutter, not a marketing page margin."
   }
  ],
- "waived": [],
- "warnCount": 12,
- "at": "2026-11-22T13:32:00.916Z"
+ "warnCount": 10,
+ "at": "2026-11-22T20:16:54.207Z"
 }

@@ -12,7 +12,14 @@ import {
   Mic2,
   Music2,
   Trash2,
+  WandSparkles,
 } from "lucide-react";
+
+const TTS_KEY_PROVIDERS: { id: ServerTTSProviderId; name: string }[] = [
+  { id: "elevenlabs", name: "ElevenLabs" },
+  { id: "openai", name: "OpenAI" },
+  { id: "gemini", name: "Gemini" },
+];
 import type { Provider, ProviderStatus, ServerTTSProviderId } from "@/lib/types";
 import { ASSET_SOURCES, type AssetSourceInfo } from "@/lib/assets";
 import { TTS_PROVIDERS } from "@/lib/voice/catalog";
@@ -63,6 +70,7 @@ interface SavedConfigInfo {
   provider: Provider | null;
   keys: Partial<Record<Provider, boolean>>;
   models: Partial<Record<Provider, string>>;
+  ttsKeys?: Partial<Record<ServerTTSProviderId, boolean>>;
 }
 
 type AssetSourceWithStatus = AssetSourceInfo & { active: boolean };
@@ -75,6 +83,9 @@ export default function SettingsPage() {
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
   const [showKey, setShowKey] = useState(false);
+  const [ttsProvider, setTtsProvider] = useState<ServerTTSProviderId>("elevenlabs");
+  const [ttsKey, setTtsKey] = useState("");
+  const [showTtsKey, setShowTtsKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
 
@@ -455,6 +466,93 @@ export default function SettingsPage() {
               </div>
             );
           })}
+        </div>
+        <div className="mt-4 border-t border-line pt-4">
+          <div className="flex items-center gap-2">
+            <WandSparkles size={13} className="text-accent" />
+            <h3 className="text-[12px] font-semibold">Save a speech key</h3>
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-mute">
+            Keys saved here stay on this device in <code className="font-mono text-paper">.cue/ai-config.json</code>{" "}
+            and are read only by the server. Only the script text is sent to the speech provider — never project
+            media. Settings keys take precedence over <code className="font-mono text-paper">.env.local</code>.
+          </p>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <select
+              className="field font-mono text-[11px]"
+              value={ttsProvider}
+              onChange={(event) => {
+                setTtsProvider(event.target.value as ServerTTSProviderId);
+                setTtsKey("");
+              }}
+              aria-label="Speech provider"
+            >
+              {TTS_KEY_PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <div className="relative flex-1">
+              <input
+                className="field w-full !pr-9 font-mono text-[11px]"
+                type={showTtsKey ? "text" : "password"}
+                value={ttsKey}
+                onChange={(event) => setTtsKey(event.target.value)}
+                placeholder={
+                  saved?.ttsKeys?.[ttsProvider]
+                    ? "Saved locally — leave blank to keep"
+                    : "Paste a speech key"
+                }
+                autoComplete="off"
+                aria-label={`${TTS_KEY_PROVIDERS.find((p) => p.id === ttsProvider)?.name} speech key`}
+              />
+              <button
+                type="button"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-mute hover:text-paper"
+                onClick={() => setShowTtsKey((value) => !value)}
+                aria-label={showTtsKey ? "Hide speech key" : "Show speech key"}
+              >
+                {showTtsKey ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary focus-ring"
+              disabled={saving || !ttsKey.trim()}
+              onClick={async () => {
+                await postConfig(
+                  {
+                    provider: ttsProvider,
+                    apiKey: ttsKey.trim(),
+                    action: "saveTtsKey",
+                  },
+                  `${TTS_KEY_PROVIDERS.find((p) => p.id === ttsProvider)?.name} speech key saved.`,
+                );
+                setTtsKey("");
+              }}
+            >
+              <KeyRound size={13} /> Save
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline focus-ring"
+              disabled={saving || !saved?.ttsKeys?.[ttsProvider]}
+              onClick={() =>
+                void postConfig(
+                  { provider: ttsProvider, action: "clear" },
+                  `${TTS_KEY_PROVIDERS.find((p) => p.id === ttsProvider)?.name} speech key cleared.`,
+                )
+              }
+            >
+              <Trash2 size={13} /> Clear
+            </button>
+          </div>
+          <p className="mt-2 font-mono text-[10px] text-mute/80">
+            {saved?.ttsKeys?.[ttsProvider]
+              ? "saved on this device"
+              : "no speech key saved for this provider yet"}
+          </p>
         </div>
         <p className="mt-3 text-[11px] leading-relaxed text-mute/80">
           Browser voice needs no key, but Chrome/Edge records this tab&apos;s audio because the speech

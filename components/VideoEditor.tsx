@@ -119,6 +119,7 @@ import {
 } from "@/lib/assistant/media";
 import type { AssistantReply, AssistantResponse, ChatMessage } from "@/lib/assistant/types";
 import type { ProviderStatus } from "@/lib/types";
+import type { CloudMediaResult } from "@/lib/cloudMedia";
 import type { AssetKind } from "@/lib/assets";
 import { captionElements, captionLines } from "@/lib/voice/captions";
 import { speechFileName } from "@/lib/voice/files";
@@ -128,6 +129,7 @@ import EditorTimeline, { type TimelineHandle } from "./EditorTimeline";
 import { TOOLS, type ToolSection } from "./editor/Sidebar";
 import { MediaLibraryPanel, LookToolsPanel, TextToolsPanel } from "./editor/LibraryPanels";
 import PropertiesPanel from "./editor/PropertiesPanel";
+import AIMediaPanel from "./editor/AIMediaPanel";
 import CutoutPanel from "./editor/CutoutPanel";
 import ColorPanel from "./editor/ColorPanel";
 import FrameToolsPanel from "./editor/FrameToolsPanel";
@@ -1364,6 +1366,35 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     [prepareClip, beginJob, endJob, abortJob],
   );
 
+  /** BYOK model results are ordinary local media: one clip, one undo step. */
+  const importCloudMedia = useCallback(
+    async (result: CloudMediaResult) => {
+      setError("");
+      beginJob("Preparing AI media", result.label);
+      try {
+        const file = new File([result.blob], result.name, { type: result.mime || "image/png" });
+        const clip = await prepareClip(file);
+        dispatch({
+          type: "batch",
+          actions: [
+            {
+              type: "addMedia",
+              clips: [clip],
+              segments: [{ id: uid("seg"), clipId: clip.id, in: 0, out: clip.duration }],
+            },
+          ],
+        });
+        patchPanels({ timelineOpen: true });
+        setMobileTab("timeline");
+        endJob("AI media ready", clip.name);
+      } catch (cause) {
+        abortJob();
+        setError(cause instanceof Error ? cause.message : "Could not add the generated image.");
+      }
+    },
+    [prepareClip, beginJob, endJob, abortJob],
+  );
+
   const addAiTitle = useCallback(
     (title: string) => {
       act({ type: "addElement", element: makeTextElement(title, coreRef.current.playhead, "title") });
@@ -2402,6 +2433,14 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         />
       ) : activeTool === "effects" || activeTool === "transitions" || activeTool === "filters" ? (
         <LookToolsPanel section={activeTool} core={core} onAction={act} onFilter={applyFilter} onFade={applyFade} />
+      ) : activeTool === "aimedia" ? (
+        <AIMediaPanel
+          core={core}
+          getFrame={() => canvasRef.current}
+          onImport={importCloudMedia}
+          onNotice={setNotice}
+          onError={setError}
+        />
       ) : activeTool === "cutout" ? (
         <CutoutPanel
           core={core}
@@ -2552,7 +2591,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           label={core.playing ? "Pause" : "Play"}
           onClick={togglePlay}
           disabled={total <= 0}
-          className="!bg-ink !text-onactive hover:!bg-[#d4d4d4]"
+          className="!bg-ink !text-onactive hover:!bg-secondary"
         />
         <IconButton icon={<SkipBack size={13} />} label="Back to start" onClick={() => seekTo(0)} className="" />
         <IconButton
@@ -2850,7 +2889,10 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
               <button
                 key={id}
                 type="button"
-                onClick={() => setMobileTab(id)}
+                onClick={() => {
+                  setMobileTab(id);
+                  if (id === "media" && !["media", "audio", "music"].includes(activeTool)) setActiveTool("media");
+                }}
                 aria-pressed={mobileTab === id}
                 className={`text-[11px] font-medium transition-colors ${mobileTab === id ? "bg-ink text-onactive" : "text-secondary hover:bg-subtle"}`}
               >

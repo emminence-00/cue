@@ -1,13 +1,21 @@
 # Cue
 
-An AI video editor that runs in your browser. Describe an editing style — "create a beluga (the youtuber discord style) edits" — and Cue decodes it into cuts, captions and a grade, then rebuilds your footage. Ask for a small edit or work the timeline by hand — both drive the same editing engine. Nothing is uploaded: your media files stay on your machine.
+An AI video editor that runs in your browser. Describe an editing style — "create a beluga (the youtuber discord style) edits" — and Cue decodes it into cuts, captions and a grade, then rebuilds your footage. Ask for a small edit or work the timeline by hand — both drive the same editing engine. Your media files stay on your machine: Cue's server never receives media bytes. The optional **AI Media** tools are the only exception — each one requires you to press a button that explicitly sends a selected still or the current frame straight from your browser to the provider you choose.
 
-## Documentation
+![Cue editor in dark mode](docs/editor-dark.png)
 
-- **[AGENTS.md](AGENTS.md)** — operating manual for AI agents: architecture map, data model, feature pipelines, contributor playbooks, conventions and traps. Start here if you are changing the code.
-- **[DESIGN.md](DESIGN.md)** — the "Studio Dark" visual system and editor layout spec.
-- **[lib/ffmpeg/README.md](lib/ffmpeg/README.md)** — the client-only FFmpeg.wasm renderer contract.
-- **[.env.example](.env.example)** — every supported provider key and setting.
+## What Cue can do
+
+- **Edit locally, privately.** Import video, photo and audio files in the browser. Media bytes are decoded and rendered on your machine; the server never receives them.
+- **Rebuild an editing style.** Describe a style in words, paste a social post link, or drop in a reference video. Cue decodes its cuts, pace, grade, captions and frame shape and reapplies them to your footage in one undoable step.
+- **Ask for edits in plain language.** "Split at 2 seconds", "make clip 1 black and white", "add a photo of a mountain as b-roll", "mute", "undo", "export" — the assistant returns typed commands applied through the same editor engine as the toolbar.
+- **Work a real multi-track timeline.** Trim, split, duplicate, reorder, merge, ripple/roll/slip edits, keyframes, markers, snapping, zoom, drag-to-reorder, and separate lanes for main video, overlays, text and audio.
+- **Composite directly on the canvas.** Select, drag, resize and rotate elements; add text, stickers and captions; apply filters, effects, transitions, chroma-key cutouts, colour grades, auto-reframe and stabilisation.
+- **Generate voice and find media.** Write a script and produce speech with ElevenLabs, OpenAI, Gemini or a browser voice, with editable timed captions. Search openly licensed stock video, photos, stickers and music from the Find panel.
+- **Save and share edits.** Persist projects locally or save a portable `.cue` file containing the timeline and its media. Export a real MP4 (H.264/AAC) rendered in the browser.
+- **Works without an API key.** The local planner, browser voice, canvas tools and export all function offline; AI providers are optional BYOK upgrades.
+
+> Detailed behaviour, shortcuts, provider setup and current limits are listed below.
 
 ## What it does
 
@@ -25,6 +33,7 @@ Cue opens straight into the editor at `/`. `/editor` opens the **AI Editor** wit
 - **Find assets** — open the **Find** tool in the editor's tool rail to search free videos, images, stickers, and music, then click a result to download it into your project. Attributions and licenses are shown on each result. No API key is required (see [Free media providers](#free-media-providers)).
 - **Effects** — per-clip filters, speed, volume, fades, position, scale, rotation, opacity and crop; text/sticker/caption overlays with animation. The FX library also includes renderer-backed camera shake, lens flare, glitch, directional motion blur and an edge-based subject outline, plus Whip pan and Light leak transitions.
 - **Cutout & background** — open **Cutout** to chroma-key a single colour (eyedropper or colour field), tune Strength / Shadow / spill cleanup / edge feather, sample the backdrop automatically from the current frame, paint eraser and restore strokes, and apply feathered Circle / Rect / Split / Film / Star masks. Everything runs locally on the canvas in preview and export.
+- **AI Media (optional BYOK)** — open **AI Media** to use real models for background removal (remove.bg), 4× image upscaling (Stability AI), text-to-image generation and image outpainting (OpenAI Images). Keys are held only in that tab's memory; each operation clearly shows what is sent and needs an explicit click. Results become ordinary local clips in one undoable step. No key means these buttons stay disabled and every local tool keeps working.
 - **Colour grade** — open **Colour** for three-way tonal wheels, exposure, contrast, saturation, temperature, tint, highlight/shadow lift, vignette and per-colour HSL. Grades are stored on the clip or overlay and are undoable like any other edit.
 - **Auto reframe & stabilisation** — open **Reframe** to keep the busiest part of each frame in crop when switching to a vertical or square canvas (subject margin, crop strength, tracking smoothness), or to counter-shake a video clip using frame-to-frame motion matching (correction strength, extra crop, smoothing). Both are local canvas calculations shared by preview and export; choose the output shape from the panel or in Editor settings.
 - **Beat sync, extraction & EditPilot** — audio properties can detect onsets and drop beat markers; any video clip's sound can be extracted onto its own audio lane. Noise reduction / normalise use a Web Audio filter chain in preview. The local **EditPilot** panel turns plain text such as “tighten cuts”, “freeze this frame”, “clean up the audio” or “add beat markers” into the same typed, undoable commands the toolbar uses.
@@ -73,7 +82,19 @@ The **Voice** tool uses the same BYOK pattern for speech and script writing:
 
 No provider key is required to use the editor: the local planner and browser voice still work. AI script/title writing needs one of the chat providers above.
 
-The model only receives timeline **metadata** (clip names, positions, durations, playhead, selection, elements, audio lanes). Speech providers receive only the script and voice settings you submit. Media bytes never leave the browser, and generated speech is still an ordinary editable clip in the same undoable editor state.
+The model only receives timeline **metadata** (clip names, positions, durations, playhead, selection, elements, audio lanes). Speech providers receive only the script and voice settings you submit. Media bytes never leave the browser, and generated speech is still an ordinary editable clip in the same undoable editor state. Speech keys can be saved in `/settings` (stored locally in `.cue/ai-config.json` and read only by the server) or supplied through `.env.local`; saved keys take precedence.
+
+### Optional cloud media tools
+
+The **AI Media** panel uses different keys on purpose: these calls go **browser → provider**, so Cue's server never sees the key or the image bytes. Keys are not persisted and disappear on reload.
+
+| Provider | Key entered in | Sent when you click | Result |
+| --- | --- | --- | --- |
+| [remove.bg](https://www.remove.bg/api) | AI Media panel | The selected still, or the current preview frame for a video clip | Transparent PNG with a real subject matte, added as a new clip |
+| [Stability AI](https://platform.stability.ai/account/keys) | AI Media panel | The selected still (reduced locally to ≤1 MP if needed) | 4× upscaled PNG |
+| [OpenAI](https://platform.openai.com/api-keys) | AI Media panel | Text only for generation; padded image + mask + prompt for outpainting | New PNG still added to the timeline |
+
+Every operation is an explicit, charged third-party request with its own progress and error state. There is no automatic upload and no key logging. Use the local **Cutout** tool for frame-by-frame control without leaving the browser; video cutout through remove.bg applies to the current frame only.
 
 ## Style prompts — describe it, get the edit
 
@@ -140,9 +161,9 @@ Open `http://localhost:3200` and drop a few files onto the window. No API key or
 - Export renders in **real time** — an 8-second edit takes about 8 seconds. Keep the tab open while it runs.
 - Export produces **MP4** (H.264/AAC) in recent Chrome or Edge browsers. The first export loads the local FFmpeg core (about 31 MB), so keep the tab open until it finishes.
 - Audio is mixed from source video/audio clips; generated placeholder visuals are shown for audio-only clips.
-- The assistant can change the edit and bring in existing free stock media, but it cannot generate new pixels: it can trim/split/move clips, apply built-in filters and FX, add text/sticker overlays, manage audio lanes, change the frame, rename the project, undo/redo, export, and download openly licensed video/photo/audio/stickers from the Find providers — but it cannot invent footage or render formats other than MP4. Imported stock must be playable by the browser; rare codecs listed by a provider may not decode. Generated speech and scripts come from the **Voice** tool, not the chat command vocabulary.
+- The assistant can change the edit and bring in existing free stock media, but it cannot generate new pixels: it can trim/split/move clips, apply built-in filters and FX, add text/sticker overlays, manage audio lanes, change the frame, rename the project, undo/redo, export, and download openly licensed video/photo/audio/stickers from the Find providers — but it cannot invent footage or render formats other than MP4. Use the **AI Media** panel for model-backed still cutouts, upscaling, generation and outpainting. Imported stock must be playable by the browser; rare codecs listed by a provider may not decode. Generated speech and scripts come from the **Voice** tool, not the chat command vocabulary.
 - Style decoding analyses at most the first 45 seconds of a reference at ~4 samples/second. It infers a *visual* editing style (cuts, pace, grade, captions, frame) — it does not detect audio beats, recognise faces/objects, or generate new footage. Rebuild maps the style onto the clips you already have; social platforms frequently block link playback, so the local-file fallback is the reliable path.
-- The cutout, grade, reframe, stabilisation and named FX are deterministic canvas/CSS effects, not trained models. **Auto cutout** samples the frame's corners, so it works best on a plain backdrop; **Outline** is an edge heuristic rather than body tracking; **Auto reframe** follows image contrast rather than a detected person or object; **Stabilisation** cancels translation only (no rotation, perspective or rolling-shutter correction); beat markers come from local waveform peaks. True AI segmentation/matte extraction, optical flow, video upscaling, avatars, eye-contact correction, generative media/outpainting and gyro-style stabilisation need a model or provider that Cue does not currently include. Speed ramps use integrated Montage / Hero / Bullet curves without optical-flow frame interpolation.
+- The local cutout, grade, reframe, stabilisation and named FX are deterministic canvas/CSS effects, not trained models. **Auto cutout** samples the frame's corners, so it works best on a plain backdrop; **Outline** is an edge heuristic rather than body tracking; **Auto reframe** follows image contrast rather than a detected person or object; **Stabilisation** cancels translation only (no rotation, perspective or rolling-shutter correction); beat markers come from local waveform peaks. The optional **AI Media** tools add real model-backed still cutout, 4× image upscaling, generation and outpainting, but only when you supply a key and explicitly trigger the request. Video cutout there is frame-only. True video mattes/segmentation, optical-flow frame interpolation, avatars/talking heads, eye-contact correction, AI retouch, full voice changing, lyrics and gyro-style stabilisation remain unimplemented. Speed ramps use integrated Montage / Hero / Bullet curves without optical-flow frame interpolation.
 - Browser voice quality and available voices depend on the operating system. It requires sharing this tab's audio and produces a WebM recording; server providers return MP3/WAV directly.
 - Caption timing is word-accurate with ElevenLabs. Other providers estimate timing from script length, so it can drift slightly from the spoken audio.
 
@@ -176,6 +197,9 @@ The edit is a single typed state machine; the chat UI and the manual toolbar bot
 - `lib/assistant/snapshot.ts` — converts the browser snapshot back to editor state for command verification.
 - `lib/assistant/graph.ts` — LangGraph state machine: prepare → [discover → search] → generate → verify → retry/fallback → END.
 - `lib/ai.ts` — BYOK provider adapters (OpenRouter, OpenAI, Gemini, NVIDIA NIM).
+- `lib/ai-config.ts` — server-only saved provider and speech keys (`.cue/ai-config.json`).
+- `lib/cloudMedia.ts` — client-only BYOK media adapters (remove.bg, Stability AI, OpenAI Images); keys and image bytes never enter a Cue route.
+- `components/editor/AIMediaPanel.tsx` — AI Media tool UI with in-memory keys, disclosure and operation status.
 - `app/api/assistant/route.ts` — chat endpoint: runs the LangGraph graph.
 - `lib/style/types.ts` — the language-to-edit `StyleRecipe` and `DecodedStyle` shapes.
 - `lib/style/catalog.ts` — built-in named styles and their aliases, cues and editing numbers.

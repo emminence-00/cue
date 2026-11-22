@@ -115,7 +115,7 @@ function DemoDialog({
           </div>
           <button
             onClick={onClose}
-            className="focus-ring flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-mute hover:bg-raised hover:text-paper"
+            className="focus-ring flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-mute hover:bg-raised hover:text-paper"
             aria-label="Close demo"
           >
             <X size={16} />

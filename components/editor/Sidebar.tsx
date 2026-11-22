@@ -6,6 +6,7 @@ import {
   Captions,
   Clapperboard,
   Film,
+  ImagePlus,
   Mic2,
   Palette,
   Music2,
@@ -31,6 +32,7 @@ export type ToolSection =
   | "transitions"
   | "filters"
   | "cutout"
+  | "aimedia"
   | "color"
   | "reframe"
   | "pilot"
@@ -48,6 +50,7 @@ export const TOOLS: { id: ToolSection; label: string; icon: typeof Film }[] = [
   { id: "transitions", label: "Transitions", icon: Film },
   { id: "filters", label: "Filters", icon: SlidersHorizontal },
   { id: "cutout", label: "Cutout", icon: WandSparkles },
+  { id: "aimedia", label: "AI Media", icon: ImagePlus },
   { id: "color", label: "Colour", icon: Palette },
   { id: "reframe", label: "Reframe", icon: ScanLine },
   { id: "pilot", label: "EditPilot", icon: Bot },

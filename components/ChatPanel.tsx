@@ -202,7 +202,7 @@ export default function ChatPanel({
               type="button"
               onClick={() => submit(input)}
               disabled={!input.trim() || busy}
-              className="icon-btn bg-ink !text-onactive hover:!bg-[#d4d4d4] disabled:!opacity-30"
+              className="icon-btn bg-ink !text-onactive hover:!bg-secondary disabled:!opacity-30"
               aria-label="Send message"
             >
               <Send size={11} />

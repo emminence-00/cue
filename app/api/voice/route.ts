@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { ServerTTSProviderId, TTSVoice } from "@/lib/types";
 import { staticVoicesFor } from "@/lib/voice/catalog";
-import { serverTtsAvailable } from "@/lib/voice/providers";
+import { serverTtsAvailable, ttsKeyFor } from "@/lib/voice/providers";
 import { generateSpeech } from "@/lib/voice/server";
 
 export const runtime = "nodejs";
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   if (provider === "elevenlabs" && available.includes("elevenlabs")) {
     try {
       const res = await fetch("https://api.elevenlabs.io/v1/voices", {
-        headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY || "" },
+        headers: { "xi-api-key": ttsKeyFor("elevenlabs") },
         cache: "no-store",
       });
       if (res.ok) {

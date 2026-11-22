@@ -56,7 +56,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="mt-3 flex flex-col gap-1 px-3" aria-label="Main">
-          {NAV.map((item) => {
+          {NAV.map((item, i) => {
             const active =
               item.href === "/"
                 ? pathname === "/"
@@ -66,13 +66,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`focus-ring flex h-10 items-center gap-3 rounded-[9px] px-3 text-[13px] font-medium transition-colors ${
+                className={`focus-ring flex h-10 items-center gap-3 rounded-[2px] px-3 text-[13px] font-medium transition-colors ${
                   active
                     ? "bg-raised text-paper"
                     : "text-mute hover:bg-panel2 hover:text-paper"
                 }`}
                 aria-current={active ? "page" : undefined}
               >
+                <span className="font-mono text-[10px] text-mute/70" aria-hidden>
+                  [{String(i + 1).padStart(2, "0")}]
+                </span>
                 <Icon size={16} strokeWidth={1.8} className={active ? "text-accent" : ""} />
                 {item.label}
               </Link>
@@ -86,7 +89,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             href="/templates/new"
             className="focus-ring group flex items-center gap-2 text-[12px] text-mute transition-colors hover:text-paper"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-panel2 transition-colors group-hover:border-accent/50">
+            <span className="flex h-6 w-6 items-center justify-center rounded-[2px] border border-line bg-panel2 transition-colors group-hover:border-accent/50">
               <Plus size={13} className="transition-colors group-hover:text-accent" />
             </span>
             New template
@@ -96,9 +99,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="mt-auto p-3">
           <Link
             href="/settings"
-            className={`focus-ring block rounded-[10px] border p-3 transition-colors ${
+            className={`focus-ring block rounded-[2px] border p-3 transition-colors ${
               status?.configured
-                ? "border-line bg-panel2 hover:border-[#3b424b]"
+                ? "border-line bg-panel2 hover:border-secondary"
                 : "border-warm/30 bg-warm/[0.06] hover:border-warm/50"
             }`}
           >
