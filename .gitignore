@@ -4,5 +4,6 @@ out
 .env
 .env.local
 .cue/
+.taste-skill/
 *.tsbuildinfo
 .DS_Store
