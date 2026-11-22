@@ -1,0 +1,700 @@
+@import "tailwindcss";
+
+@theme {
+  /* Studio Light: flat monochrome panels, one dark viewer, no decorative colour. */
+  --color-app: #ffffff;
+  --color-surface: #f8f8f8;
+  --color-panel: #f4f4f4;
+  --color-subtle: #eeeeee;
+  --color-line: #e5e5e5;
+  --color-ink: #171717;
+  --color-secondary: #6b6b6b;
+  --color-onactive: #ffffff;
+  --color-viewer: #171717;
+  --color-danger: #b42318;
+
+  /* Legacy aliases still used by the settings/templates screens. */
+  --color-paper: #ffffff;
+  --color-mute: #6b6b6b;
+  --color-raised: #f4f4f4;
+  --color-panel2: #f8f8f8;
+  --color-accent: #171717;
+  --color-warm: #6b6b6b;
+  --color-focus: #171717;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Panels that must scroll independently of the editor shell. Thin, visible
+   scrollbars make it obvious which side rail is scrollable on short screens. */
+.editor-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #c9c9c9 transparent;
+  overscroll-behavior: contain;
+}
+.editor-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.editor-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.editor-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #c9c9c9;
+}
+.editor-scroll::-webkit-scrollbar-thumb:hover {
+  background: #a3a3a3;
+}
+
+html,
+body {
+  height: 100%;
+  background: #ffffff;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+::selection {
+  background: #171717;
+  color: #ffffff;
+}
+
+/* Full-bleed NLE shell: one flat surface, divided by 1px rules. */
+.app-frame {
+  position: relative;
+  display: flex;
+  height: 100dvh;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-app);
+}
+
+.app-frame > .wrap,
+.app-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  padding-bottom: 24px;
+}
+
+/* Keep this in Tailwind's base layer so utility classes such as text-[11px]
+   can still size toolbar labels. Unlayered CSS overrides every utility layer. */
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+}
+
+/* Slim, quiet scrollbars that stay visible enough to show what can scroll. */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(23, 23, 23, 0.18) transparent;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(23, 23, 23, 0.18);
+  border-radius: 99px;
+  border: none;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(23, 23, 23, 0.34);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:focus-visible,
+.field:focus-visible,
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* --- controls ---------------------------------------------------------- */
+
+:where(.btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.btn:hover:not(:disabled) {
+  background: var(--color-panel);
+}
+.btn:active:not(:disabled) {
+  background: var(--color-line);
+}
+.btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--color-ink);
+  color: var(--color-onactive);
+}
+.btn-primary:hover:not(:disabled) {
+  background: #000000;
+}
+.btn-primary:active:not(:disabled) {
+  background: var(--color-ink);
+}
+.btn-outline {
+  border-color: var(--color-line);
+  background: #ffffff;
+  color: var(--color-ink);
+}
+.btn-quiet {
+  color: var(--color-secondary);
+}
+.btn-quiet:hover:not(:disabled) {
+  color: var(--color-ink);
+}
+.btn-danger:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+.btn-xs {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+:where(.icon-btn) {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--color-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--color-panel);
+  color: var(--color-ink);
+}
+.icon-btn[data-active="true"] {
+  background: var(--color-ink);
+  color: var(--color-onactive);
+}
+.icon-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.field {
+  width: 100%;
+  min-height: 30px;
+  padding: 0 9px;
+  background: #ffffff;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  color: var(--color-ink);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.field::placeholder {
+  color: #6b6b6b;
+}
+.field:focus {
+  border-color: #6b6b6b;
+  box-shadow: 0 0 0 2px rgba(23, 23, 23, 0.06);
+}
+textarea.field {
+  min-height: 72px;
+  padding: 8px 9px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--color-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-surface);
+  color: var(--color-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--color-line);
+  border-radius: 5px;
+  background: var(--color-surface);
+}
+.segmented > button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 3px;
+  color: var(--color-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.segmented > button:hover {
+  color: var(--color-ink);
+}
+.segmented > button[data-active="true"] {
+  background: var(--color-subtle);
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  border-radius: 99px;
+  background: #d4d4d4;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #171717;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px #e5e5e5;
+  transition: transform 120ms ease;
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* --- editor surfaces --------------------------------------------------- */
+
+:where(.rail-btn) {
+  position: relative;
+  display: flex;
+  width: 56px;
+  height: 54px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--color-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.rail-btn:hover {
+  background: var(--color-panel);
+  color: var(--color-ink);
+}
+.rail-btn[data-active="true"] {
+  color: var(--color-ink);
+}
+.rail-btn[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  background: var(--color-ink);
+}
+.rail-btn[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 4px;
+  background: var(--color-panel);
+  z-index: -1;
+}
+
+.panel-heading {
+  display: flex;
+  height: 38px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.section-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: left;
+}
+.section-toggle:hover {
+  background: var(--color-panel);
+}
+
+.media-tile {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-surface);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.media-tile:hover {
+  border-color: #a3a3a3;
+}
+.media-tile[data-selected="true"] {
+  border-color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-ink);
+}
+
+.timeline-clip {
+  position: absolute;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 3px;
+  background: #ffffff;
+  color: var(--color-ink);
+  cursor: grab;
+  user-select: none;
+  transition: border-color 100ms ease, filter 100ms ease;
+}
+.timeline-clip:hover {
+  border-color: #a3a3a3;
+}
+.timeline-clip[data-selected="true"] {
+  border-color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-ink), 0 0 0 1px var(--color-ink);
+  z-index: 4;
+}
+.timeline-clip:active {
+  cursor: grabbing;
+}
+
+/* Audio lanes carry a quiet waveform grain so they read as real tracks in the
+   timeline, not separate panels stuck underneath the video and text lanes. */
+.audio-lane-head {
+  background: linear-gradient(90deg, rgba(163, 163, 163, 0.1), rgba(163, 163, 163, 0.02) 72%, transparent);
+}
+.audio-lane-body {
+  background-color: #1a1c1d;
+  background-image:
+    repeating-linear-gradient(90deg, rgba(245, 245, 245, 0.04) 0 1px, transparent 1px 10px),
+    linear-gradient(180deg, transparent 48%, rgba(245, 245, 245, 0.035) 50%, transparent 52%);
+}
+.audio-lane-body[data-muted="true"] {
+  filter: saturate(0.4) brightness(0.8);
+}
+.audio-lane-body[data-solo="true"] {
+  box-shadow: inset 2px 0 0 var(--color-ink);
+}
+
+.trim-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 8px;
+  cursor: ew-resize;
+}
+.trim-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 12px;
+  border-radius: 2px;
+  background: #171717;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+.timeline-clip:hover .trim-handle::after,
+.timeline-clip[data-selected="true"] .trim-handle::after {
+  opacity: 1;
+}
+
+.ruler-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 48px;
+  background: none;
+  pointer-events: none;
+}
+.ruler-tick::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #a3a3a3;
+}
+
+@keyframes cue-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.fade-in {
+  animation: cue-fade-in 160ms ease-out both;
+}
+
+@keyframes cue-spin {
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: cue-spin 900ms linear infinite;
+}
+
+/* --- interaction feedback --------------------------------------------- */
+
+.timeline-clip[data-dragging="true"] {
+  z-index: 6;
+  border-color: #171717;
+  filter: brightness(0.98);
+  box-shadow: 0 2px 6px rgba(23, 23, 23, 0.12), inset 0 0 0 1px #171717;
+}
+
+.timeline-snap-guide {
+  animation: cue-snap-pulse 180ms ease-out both;
+}
+
+@keyframes cue-snap-pulse {
+  from { opacity: 0.25; }
+  to { opacity: 1; }
+}
+
+.timeline-range-handle:hover > span:first-child,
+.timeline-range-handle:focus-visible > span:first-child {
+  background: #171717;
+  box-shadow: 0 0 0 2px rgba(23, 23, 23, 0.12);
+}
+
+.keyframe-diamond:hover,
+.keyframe-diamond:focus-visible {
+  background: #171717;
+  box-shadow: 0 0 0 2px rgba(23, 23, 23, 0.12);
+}
+
+.timeline-marker:hover {
+  filter: brightness(0.9);
+}
+
+/* Tool cursors make the active editing mode visible before clicking. */
+section[data-tool="blade"] .timeline-clip,
+section[data-tool="split"] .timeline-clip {
+  cursor: crosshair;
+}
+section[data-tool="ripple"] .timeline-clip,
+section[data-tool="slide"] .timeline-clip {
+  cursor: copy;
+}
+section[data-tool="roll"] .timeline-clip,
+section[data-tool="slip"] .timeline-clip,
+section[data-tool="trim"] .timeline-clip {
+  cursor: ew-resize;
+}
+section[data-tool="hand"] .timeline-clip,
+section[data-tool="hand"] .timeline-track {
+  cursor: grab;
+}
+section[data-tool="zoom"] .timeline-clip {
+  cursor: zoom-in;
+}
+section[data-tool="marker"] .timeline-clip {
+  cursor: cell;
+}
+
+/* Accessibility preferences chosen in Editor settings. */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
+}
+
+html[data-contrast="high"] {
+  --color-app: #ffffff;
+  --color-surface: #ffffff;
+  --color-panel: #f4f4f4;
+  --color-subtle: #e5e5e5;
+  --color-line: #171717;
+  --color-ink: #000000;
+  --color-secondary: #171717;
+  --color-viewer: #000000;
+  --color-focus: #000000;
+}
+html[data-contrast="high"] .timeline-clip,
+html[data-contrast="high"] .media-tile,
+html[data-contrast="high"] .chip {
+  border-color: #171717;
+}
+html[data-contrast="high"] :focus-visible {
+  outline: 3px solid #000000;
+  outline-offset: 2px;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .btn,
+  .icon-btn,
+  .rail-btn,
+  .field,
+  .chip,
+  .segmented,
+  .timeline-clip {
+    border: 1px solid CanvasText;
+  }
+  .icon-btn[data-active="true"],
+  .btn-primary,
+  .btn[data-active="true"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  :focus-visible {
+    outline: 3px solid Highlight;
+  }
+}
+
+/* One flat surface for every settings/library card. */
+:where(.card) {
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-surface);
+}
+.card-hover {
+  transition: border-color 160ms ease;
+}
+.card-hover:hover {
+  border-color: #a3a3a3;
+}
+:where(.btn-ghost) {
+  color: var(--color-secondary);
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-panel);
+  color: var(--color-ink);
+}
+:where(.focus-ring):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+:where(.dialog-card) {
+  border: 1px solid var(--color-line);
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(23, 23, 23, 0.08);
+}
+:where(.skip-link) {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 200;
+  transform: translateY(-160%);
+  border-radius: 4px;
+  background: var(--color-ink);
+  padding: 10px 16px;
+  color: var(--color-onactive);
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform 120ms ease;
+}
+:where(.skip-link):focus {
+  transform: translateY(0);
+}
+
+/* Short windows give the media list room to scroll instead of the controls. */
+@media (max-height: 760px) {
+  .media-controls {
+    padding: 6px 8px;
+  }
+  .media-tip {
+    display: none;
+  }
+}
+
+/* Phone controls stay thumb-sized without changing the desktop workspace. */
+@media (max-width: 640px) {
+  button:not([aria-hidden="true"]),
+  select,
+  input:not([type="file"]):not([type="range"]),
+  textarea {
+    min-height: 44px !important;
+  }
+  .icon-btn,
+  .rail-btn {
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .btn,
+  .btn-xs {
+    min-height: 44px !important;
+  }
+  .field {
+    min-height: 44px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

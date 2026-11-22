@@ -1,0 +1,56 @@
+[
+  {
+    "name": "gojo_1",
+    "voice": "Daniel",
+    "text": "Sukuna, we need to talk about the fingers.",
+    "file": "gojo_1.wav"
+  },
+  {
+    "name": "sukuna_1",
+    "voice": "Ralph",
+    "text": "What about them? I eat them. That's the whole thing.",
+    "file": "sukuna_1.wav"
+  },
+  {
+    "name": "gojo_2",
+    "voice": "Daniel",
+    "text": "Right, but did you read the fine print? Those are limited edition.",
+    "file": "gojo_2.wav"
+  },
+  {
+    "name": "sukuna_2",
+    "voice": "Ralph",
+    "text": "Fine print?",
+    "file": "sukuna_2.wav"
+  },
+  {
+    "name": "gojo_3",
+    "voice": "Daniel",
+    "text": "Yeah. You ate the discount pack. The ones on clearance.",
+    "file": "gojo_3.wav"
+  },
+  {
+    "name": "sukuna_3",
+    "voice": "Ralph",
+    "text": "So I am a discount villain?",
+    "file": "sukuna_3.wav"
+  },
+  {
+    "name": "gojo_4",
+    "voice": "Daniel",
+    "text": "No. You are a SMART shopper. Black Friday energy.",
+    "file": "gojo_4.wav"
+  },
+  {
+    "name": "sukuna_4",
+    "voice": "Ralph",
+    "text": "I am going back to my domain. Do not follow me.",
+    "file": "sukuna_4.wav"
+  },
+  {
+    "name": "gojo_5",
+    "voice": "Daniel",
+    "text": "Too late. I already ordered matching hoodies.",
+    "file": "gojo_5.wav"
+  }
+]
