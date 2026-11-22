@@ -367,7 +367,9 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   // Keep persisted preferences intact; narrow screens only use tighter effective sizes.
   const libraryWidth = isCompact ? Math.min(prefs.panels.libraryWidth, 224) : prefs.panels.libraryWidth;
   const propsWidth = isCompact ? Math.min(prefs.panels.propsWidth, 260) : prefs.panels.propsWidth;
-  const effectiveTimelineHeight = isCompact ? Math.min(timelineHeight, 240) : timelineHeight;
+  // The timeline height is user-owned: the 50vh cap below keeps the viewer usable,
+  // and clamping it here would make the resize grip stop working on compact widths.
+  const effectiveTimelineHeight = timelineHeight;
 
   const fileRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLInputElement>(null);
@@ -2996,23 +2998,66 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
                 role="separator"
                 aria-label="Resize timeline"
                 aria-orientation="horizontal"
-                className="group absolute -top-1 left-0 right-0 z-30 flex h-2 cursor-row-resize items-center justify-center"
+                aria-controls="timeline-panel"
+                aria-valuemin={170}
+                aria-valuenow={Math.round(effectiveTimelineHeight)}
+                title="Drag up or down to resize the timeline · arrow keys also work"
+                tabIndex={0}
+                className="group absolute -top-2 left-0 right-0 z-30 flex h-4 cursor-row-resize touch-none select-none items-center justify-center focus-visible:bg-subtle"
                 onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.preventDefault();
+                  e.currentTarget.focus();
                   e.currentTarget.setPointerCapture(e.pointerId);
-                  resizeRef.current = { y: e.clientY, height: effectiveTimelineHeight };
+                  resizeRef.current = {
+                    y: e.clientY,
+                    height:
+                      e.currentTarget.parentElement?.getBoundingClientRect().height ??
+                      effectiveTimelineHeight,
+                  };
                 }}
                 onPointerMove={(e) => {
                   const drag = resizeRef.current;
                   if (!drag) return;
+                  e.preventDefault();
                   const max = Math.max(180, window.innerHeight * 0.5);
-                  patchPanels({ timelineHeight: Math.max(170, Math.min(max, drag.height + drag.y - e.clientY)) });
+                  patchPanels({
+                    timelineHeight: Math.round(
+                      Math.max(170, Math.min(max, drag.height + drag.y - e.clientY)),
+                    ),
+                  });
                 }}
                 onPointerUp={(e) => {
                   resizeRef.current = null;
-                  e.currentTarget.releasePointerCapture(e.pointerId);
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  resizeRef.current = null;
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onLostPointerCapture={() => {
+                  resizeRef.current = null;
+                }}
+                onKeyDown={(e) => {
+                  const max = Math.max(180, window.innerHeight * 0.5);
+                  const step = e.shiftKey ? 40 : 16;
+                  let next: number;
+                  if (e.key === "ArrowUp") next = effectiveTimelineHeight + step;
+                  else if (e.key === "ArrowDown") next = effectiveTimelineHeight - step;
+                  else if (e.key === "Home") next = 170;
+                  else if (e.key === "End") next = max;
+                  else return;
+                  e.preventDefault();
+                  patchPanels({
+                    timelineHeight: Math.round(Math.max(170, Math.min(max, next))),
+                  });
                 }}
               >
-                <span className="block h-px w-12 bg-line transition-colors group-hover:bg-secondary" />
+                <span className="block h-px w-12 bg-line transition-all group-hover:w-16 group-hover:bg-secondary group-focus-visible:w-16 group-focus-visible:bg-ink" />
               </div>
               {timeline}
             </div>

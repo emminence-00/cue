@@ -4,6 +4,10 @@ An AI video editor that runs in your browser. Describe an editing style — "cre
 
 ![Cue editor in dark mode](docs/editor-dark.png)
 
+## Look and feel
+
+Cue ships with **Mono Dark**: a near-black canvas, hairline separators, 2px controls and light monochrome type, in the spirit of a modern developer tool. The tool rail, media library, preview, properties and multi-track timeline sit in one flat frame — no floating cards, gradients or decorative colour — so the only thing that pops is your footage. Geist Mono carries the timecodes and the `[01]`-numbered navigation, and the high-contrast preference stays dark. The full visual system is documented in [`DESIGN.md`](DESIGN.md).
+
 ## What Cue can do
 
 - **Edit locally, privately.** Import video, photo and audio files in the browser. Media bytes are decoded and rendered on your machine; the server never receives them.
@@ -42,7 +46,7 @@ Cue opens straight into the editor at `/`. `/editor` opens the **AI Editor** wit
 - **Export** — renders the timeline in the browser and downloads a real MP4 file (H.264 video + AAC audio), named after the project. Empty renders are rejected rather than downloaded. You can also just ask the assistant to export.
 - **Undo** — the undo button in the chat header reverses the last edit, whether it came from a command or the toolbar.
 
-Keyboard shortcuts: `space` play/pause, `J`/`K`/`L` shuttle backwards/pause/forwards, `T` hide/show timeline, `S` split, `V` select, `B` blade, `H` hand, `Z` zoom, `M` marker, `←/→` step (hold `shift` for 0.1s), `Delete` remove clip, `?` open the shortcut/preferences dialog. With an element selected, `←/→/↑/↓` nudge it (`shift` for a fine nudge), `⌘/Ctrl+D` duplicates it, `Esc` deselects. When the timeline itself is focused, `+`/`−` zoom, `0` zooms to fit, and `L` opens Layers; focus a ruler to move the playhead with `←/→`, or focus a clip and press `Enter` to select it, `Alt+←/→` to nudge it, and `Shift+F10` for its action menu. Every shortcut can be remapped in **Editor settings → Shortcuts**. Typing in the chat or a field never triggers a shortcut.
+Keyboard shortcuts: `space` play/pause, `J`/`K`/`L` shuttle backwards/pause/forwards, `T` hide/show timeline, `S` split, `V` select, `B` blade, `H` hand, `Z` zoom, `M` marker, `←/→` step (hold `shift` for 0.1s), `Delete` remove clip, `?` open the shortcut/preferences dialog. With an element selected, `←/→/↑/↓` nudge it (`shift` for a fine nudge), `⌘/Ctrl+D` duplicates it, `Esc` deselects. When the timeline itself is focused, `+`/`−` zoom, `0` zooms to fit, and `L` opens Layers; focus a ruler to move the playhead with `←/→`, or focus a clip and press `Enter` to select it, `Alt+←/→` to nudge it, and `Shift+F10` for its action menu. Focus the resize grip above the timeline and use `↑`/`↓` to change its height (`shift` for larger steps, `Home`/`End` for the limits). Every shortcut can be remapped in **Editor settings → Shortcuts**. Typing in the chat or a field never triggers a shortcut.
 
 ## AI + local command mode
 
