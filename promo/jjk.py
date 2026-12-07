@@ -25,30 +25,68 @@ FPS = 30
 TOTAL = 29.4
 NFRAMES = int(round(TOTAL * FPS))
 
-# Music grid — "Monkeys Spinning Monkeys" (Kevin MacLeod, CC BY) at 143.65 BPM.
-# The bed starts at the beat that lands on OFFSET, so every cut is on the grid.
-# MUSIC_START chosen so every feature cut lands on a detected onset (max 0.105s off).
-BPM = 143.65
-BEAT = 60.0 / BPM
-OFFSET = 0.79
-MUSIC_START = 88.460
+# Music grid — track from the app's own music library API
+# ("La La La song (Electronic beat time and dream sequence)" — Lorenzo's Music,
+# CC BY-SA 3.0, via Openverse/Jamendo). All cuts snap to detected onsets.
+MUSIC_FILE = os.path.join(ROOT, "work", "track_long.mp3")
+MUSIC_START = 9.0   # onset at ~8.951s — first cut lands on the beat
 
-# ── timeline (every cut sits on a beat of the track) ───────────────────────
-STAMP_END = OFFSET
-CARD0 = OFFSET
-CARD_D = 3 * BEAT
-FEAT0 = CARD0 + 3 * CARD_D
-FEAT_D = 5 * BEAT
+# ── beat-synced timeline (each cut lands on a detected onset) ──────────────
+def _detect_onsets(path):
+    import subprocess
+    subprocess.run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", path, "-ac", "1", "-ar", "22050", os.path.join(ROOT, "work", "_onset.wav"),
+    ], check=True)
+    w = wave.open(os.path.join(ROOT, "work", "_onset.wav"))
+    sr = w.getframerate(); n = w.getnframes()
+    x = np.frombuffer(w.readframes(n), dtype=np.int16).astype(np.float32) / 32768
+    w.close()
+    win, hop = 1024, 256
+    nw = (len(x) - win) // hop
+    spec = []
+    for i in range(nw):
+        seg = x[i * hop:i * hop + win] * np.hanning(win)
+        spec.append(np.abs(np.fft.rfft(seg)))
+    spec = np.array(spec)
+    flux = np.sqrt(np.mean((np.maximum(spec[1:] - spec[:-1], 0)) ** 2, axis=1))
+    flux = np.convolve(flux, np.ones(5) / 5, mode="same")
+    thr = flux.mean() + 1.3 * flux.std()
+    peaks = [i for i in range(1, len(flux) - 1)
+             if flux[i] > thr and flux[i] >= flux[i - 1] and flux[i] >= flux[i + 1]]
+    return np.array([i * hop / sr for i in peaks])
+
+_ONSETS = _detect_onsets(MUSIC_FILE)
+
+
+def snap_to_beat(video_t):
+    """Snap a video-relative time to the nearest audio onset (offset by MUSIC_START)."""
+    audio_t = MUSIC_START + video_t
+    if len(_ONSETS) == 0:
+        return video_t
+    idx = int(np.argmin(np.abs(_ONSETS - audio_t)))
+    snapped = float(_ONSETS[idx] - MUSIC_START)
+    return max(0.0, snapped)
+
+
+# timeline anchors — each is snapped to the nearest onset
+STAMP_END = snap_to_beat(0.7)
+CARD0 = snap_to_beat(0.7)
+FEAT0 = snap_to_beat(3.4)
+CARD_D = (FEAT0 - CARD0) / 3.0          # 3 cards fill stamp→features
 FEAT_N = 8
-MONTAGE0 = FEAT0 + FEAT_N * FEAT_D
-MONTAGE1 = MONTAGE0 + 4 * BEAT
+MONTAGE0 = snap_to_beat(23.4)
+FEAT_D = (MONTAGE0 - FEAT0) / FEAT_N   # 8 features fill features→montage
+MONTAGE1 = snap_to_beat(25.4)
 JU0 = MONTAGE1
-JU1 = JU0 + 2 * BEAT
+JU1 = snap_to_beat(26.4)
 CUE0 = JU1
-CUE1 = CUE0 + 3 * BEAT
+CUE1 = snap_to_beat(27.4)
 MAKE0 = CUE1
-MAKE1 = MAKE0 + 4 * BEAT
+MAKE1 = snap_to_beat(28.4)
 REPO0 = MAKE1
+TOTAL = 29.4
+NFRAMES = int(round(TOTAL * FPS))
 
 # ── fonts ──────────────────────────────────────────────────────────────────
 GEIST = os.path.join(ROOT, "..", "node_modules", "geist", "dist", "fonts", "geist-sans")
@@ -481,27 +519,37 @@ def char_card(char, t, dur, name_jp, name_en, tag, seed=0):
     c, g, red_only, blue_only = char_scaled(char, int(H * 0.92))
     cw, chh = c.size
     drift = math.sin(t * 1.6) * 8
-    dx = int(W * 0.67 - cw / 2 + (1 - reveal) * 70 + drift)
-    dy = int(H - chh + 16 + math.sin(t * 1.2 + 0.4) * 5)
+
+    # scale-up pop entrance — character grows into frame instead of sliding
+    pop = 0.45 + 0.65 * ease_out(t / 0.14) + 0.08 * math.sin(t * math.pi * 4) * math.exp(-t * 8)
+    pop = min(max(pop, 0.0), 1.12)
+    cw_p, chh_p = int(cw * pop), int(chh * pop)
+    c_p = c.resize((cw_p, chh_p), Image.Resampling.LANCZOS)
+    dx = int(W * 0.67 - cw_p / 2 + drift)
+    dy = int(H - chh_p + 16 + math.sin(t * 1.2 + 0.4) * 5)
     glow_a = 0.65 + 0.35 * math.sin(t * 3.4)
 
     if reveal < 1:
         gg = g.copy()
         gg.putalpha(gg.split()[-1].point(lambda v: int(v * reveal * glow_a)))
+        gg = gg.resize((cw_p, chh_p), Image.Resampling.LANCZOS)
         frame.alpha_composite(gg, (dx, dy - 10))
-        cc = c.copy()
+        cc = c_p.copy()
         cc.putalpha(cc.split()[-1].point(lambda v: int(v * reveal)))
         frame.alpha_composite(cc, (dx, dy))
     else:
         gg = g.copy()
         gg.putalpha(gg.split()[-1].point(lambda v: int(v * glow_a)))
+        gg = gg.resize((cw_p, chh_p), Image.Resampling.LANCZOS)
         frame.alpha_composite(gg, (dx, dy - 10))
-        frame.alpha_composite(c, (dx, dy))
+        frame.alpha_composite(c_p, (dx, dy))
 
-    # chroma split
+    # chroma split (scaled to match the pop-scaled sprite)
     off = int(4 + 3 * math.sin(t * 18))
-    frame.alpha_composite(red_only, (dx - off, dy))
-    frame.alpha_composite(blue_only, (dx + off, dy))
+    ro = red_only.resize((cw_p, chh_p), Image.Resampling.LANCZOS)
+    bo = blue_only.resize((cw_p, chh_p), Image.Resampling.LANCZOS)
+    frame.alpha_composite(ro, (dx - off, dy))
+    frame.alpha_composite(bo, (dx + off, dy))
 
     frame = Image.alpha_composite(frame, BOTTOM_FADE)
     draw_particles(frame, t, alpha=110, big=True)
@@ -608,31 +656,51 @@ def ui_beat(key, t, dur, idx, name, name_jp, desc, spot, char, mag=None, seed=0)
         panel = gl
 
     px, py = 636, 176
-    slide = (1 - ease_out(p / 0.18)) * 62
-    px += int(slide + 5 * math.sin(t * 64) * math.exp(-p * 12))
-
-    # shutter-in: six strips drop into place
+    # build panel + shutter-in strips into one layer
+    panel_full = Image.new("RGBA", (1220, 762), (0, 0, 0, 0))
+    panel_full.alpha_composite(panel, (0, 0))
     for i in range(6):
         q = ease_out((p - i * 0.008) / 0.13)
         y0 = i * 127
         y1 = min(762, y0 + 127)
         strip = panel.crop((0, y0, 1220, y1))
-        frame.alpha_composite(strip, (px, py + y0 - int((1 - q) * 70)))
+        panel_full.alpha_composite(strip, (0, y0 - int((1 - q) * 70)))
+
+    # scale-up pop entrance with ink-blot reveal — replaces the old slide animation
+    pop = 0.30 + 0.80 * ease_out(p / 0.10) + 0.10 * math.sin(p * math.pi * 5) * math.exp(-p * 10)
+    pop = min(max(pop, 0.0), 1.20)
+    disp_w = int(1220 * pop)
+    disp_h = int(762 * pop)
+    disp_px = px + (1220 - disp_w) // 2
+    disp_py = py + (762 - disp_h) // 2
+    panel_disp = panel_full.resize((disp_w, disp_h), Image.Resampling.LANCZOS)
+    if pop < 1.0:
+        mask = Image.new("L", (disp_w, disp_h), 0)
+        md = ImageDraw.Draw(mask)
+        r = int(math.hypot(disp_w, disp_h) * 0.55 + p * 700)
+        md.ellipse((disp_w / 2 - r, disp_h / 2 - r, disp_w / 2 + r, disp_h / 2 + r), fill=255)
+        panel_disp.putalpha(mask)
+    frame.alpha_composite(panel_disp, (disp_px, disp_py))
 
     d = ImageDraw.Draw(frame)
-    d.rectangle((px - 1, py - 1, px + 1220, py + 762), outline=(190, 22, 42, 220), width=2)
-    hud_corners(d, px - 18, py - 18, px + 1220 + 18, py + 762 + 18, (255, 52, 70, 210), 54, 3)
-    sy = int((t * 260) % (762 + 140)) - 70
-    frame.alpha_composite(SHEEN, (px, py + sy))
+    d.rectangle((disp_px - 1, disp_py - 1, disp_px + disp_w, disp_py + disp_h),
+                outline=(190, 22, 42, 220), width=2)
+    hud_corners(d, disp_px - 18, disp_py - 18, disp_px + disp_w + 18, disp_py + disp_h + 18,
+                (255, 52, 70, 210), 54, 3)
+    sy = int((t * 260) % (disp_h + 140)) - 70
+    frame.alpha_composite(SHEEN.resize((disp_w, 120), Image.Resampling.LANCZOS),
+                          (disp_px, disp_py + sy))
 
     # ── spotlight: map the source rect through the crop, then clamp ────────
-    mapx = lambda x: px + (x - cx0) / ccw * 1220
-    mapy = lambda y: py + (y - cy0) / cch * 762
+    sx_scale = disp_w / 1220.0
+    sy_scale = disp_h / 762.0
+    mapx = lambda x: disp_px + (x - cx0) / ccw * disp_w
+    mapy = lambda y: disp_py + (y - cy0) / cch * disp_h
     sx0, sy0, sx1, sy1 = spot
-    mx0 = max(px + 2, mapx(sx0))
-    my0 = max(py + 2, mapy(sy0))
-    mx1 = min(px + 1218, mapx(sx1))
-    my1 = min(py + 760, mapy(sy1))
+    mx0 = max(disp_px + 2, mapx(sx0))
+    my0 = max(disp_py + 2, mapy(sy0))
+    mx1 = min(disp_px + disp_w - 2, mapx(sx1))
+    my1 = min(disp_py + disp_h - 2, mapy(sy1))
     if mx1 - mx0 > 20 and my1 - my0 > 16:
         lock = ease_out(p / 0.16)
         inset = (1 - lock) * 30
@@ -665,7 +733,7 @@ def ui_beat(key, t, dur, idx, name, name_jp, desc, spot, char, mag=None, seed=0)
 
         tag = f"{name}  //  {'LOCK' if p >= 0.14 else 'SCAN'}"
         twid = d.textlength(tag, font=mono(16, "SemiBold")) + 22
-        ly = ry0 - 30 if ry0 - 30 > py + 4 else ry1 + 6
+        ly = ry0 - 30 if ry0 - 30 > disp_py + 4 else ry1 + 6
         blink = 1.0 if p < 0.14 or int(t * 8) % 2 == 0 else 0.45
         d.rectangle((rx0, ly, rx0 + twid, ly + 24), fill=(210, 24, 44, int(240 * blink)))
         d.text((rx0 + 11, ly + 4), tag, font=mono(16, "SemiBold"), fill=(255, 255, 255))
@@ -690,21 +758,24 @@ def ui_beat(key, t, dur, idx, name, name_jp, desc, spot, char, mag=None, seed=0)
         d.rectangle((72, uy, 72 + int(238 * ul), uy + 4), fill=(210, 24, 44, 238))
 
     # beat progress — completed, filling, and a running time bar
-    seg_w = (1220 - 7 * 6) / 8
+    seg_w = (disp_w - 7 * 6) / 8
     for i in range(8):
-        x0 = px + i * (seg_w + 6)
-        d.rectangle((x0, py + 762 + 30, x0 + seg_w, py + 762 + 34), fill=(54, 12, 18, 220))
+        x0 = disp_px + i * (seg_w + 6)
+        d.rectangle((x0, disp_py + disp_h + 30, x0 + seg_w, disp_py + disp_h + 34),
+                    fill=(54, 12, 18, 220))
         frac = 1.0 if i < idx else (p if i == idx else 0.0)
         if frac > 0:
-            d.rectangle((x0, py + 762 + 30, x0 + seg_w * frac, py + 762 + 34),
+            d.rectangle((x0, disp_py + disp_h + 30, x0 + seg_w * frac, disp_py + disp_h + 34),
                         fill=(220, 26, 48, 235))
-    d.rectangle((px, py + 762 + 14, px + 1220, py + 762 + 17), fill=(42, 10, 15, 220))
-    d.rectangle((px, py + 762 + 14, px + 1220 * ((idx + p) / 8), py + 762 + 17),
+    d.rectangle((disp_px, disp_py + disp_h + 14, disp_px + disp_w, disp_py + disp_h + 17),
+                fill=(42, 10, 15, 220))
+    d.rectangle((disp_px, disp_py + disp_h + 14,
+                 disp_px + disp_w * ((idx + p) / 8), disp_py + disp_h + 17),
                 fill=(212, 22, 44, 230))
-    d.text((px, py + 762 + 44), f"{idx + 1:02d} / 08", font=mono(15, "Medium"),
+    d.text((disp_px, disp_py + disp_h + 44), f"{idx + 1:02d} / 08", font=mono(15, "Medium"),
            fill=(180, 60, 72))
-    d.text((px + 1220, py + 762 + 44), "LIVE UI // LOCAL SESSION", font=mono(15, "Medium"),
-           fill=(150, 56, 68), anchor="rs")
+    d.text((disp_px + disp_w, disp_py + disp_h + 44), "LIVE UI // LOCAL SESSION",
+           font=mono(15, "Medium"), fill=(150, 56, 68), anchor="rs")
 
     # 2× lens
     if mag:
@@ -1014,45 +1085,6 @@ def build_bed():
     rms = float(np.sqrt(np.mean(music ** 2))) or 1.0
     music *= 0.13 / rms
     bed = music.copy()
-
-    def put(sig, at, gain=1.0):
-        i = int(at * SR)
-        if i < 0 or i >= len(bed):
-            return
-        seg = sig[: len(bed) - i] * gain
-        bed[i:i + len(seg)] += seg[:, None]
-
-    # card hits
-    put(sfx_impact(0.6, 150, 38), CARD0, 0.55)
-    put(sfx_impact(0.6, 170, 40), CARD0 + CARD_D, 0.55)
-    put(sfx_impact(0.6, 185, 42), CARD0 + 2 * CARD_D, 0.55)
-    # feature cuts — whoosh, impact, title pop, reticle lock, slash
-    for i in range(FEAT_N):
-        a = FEAT0 + i * FEAT_D
-        put(sfx_whoosh(0.30), a, 0.46)
-        put(sfx_tick(), a + 0.04, 0.22)
-        put(sfx_impact(0.28, 110, 45), a + 0.05, 0.30)
-        put(sfx_pop(0.16), a + 0.10, 0.22)
-        put(sfx_tick(), a + 0.17, 0.14)
-        put(sfx_whoosh(0.22), a + FEAT_D * 0.88, 0.18)
-    # one glitch hit on the first feature and the montage
-    put(sfx_glitch(0.18), FEAT0, 0.16)
-    put(sfx_glitch(0.18), MONTAGE0, 0.20)
-    # montage ticks
-    mstep = (MONTAGE1 - MONTAGE0) / 8
-    for i in range(8):
-        put(sfx_tick(), MONTAGE0 + i * mstep, 0.26)
-        put(sfx_whoosh(0.16), MONTAGE0 + i * mstep, 0.22)
-    # big moments
-    put(sfx_riser(0.9), MONTAGE0 - 0.65, 0.32)
-    put(sfx_impact(0.9, 120, 34), JU0, 0.72)
-    put(sfx_glitch(0.22), JU0, 0.24)
-    put(sfx_riser(0.7), CUE0 - 0.55, 0.3)
-    put(sfx_impact(1.0, 170, 32), CUE0, 0.88)
-    put(sfx_pop(0.2), CUE0 + 0.08, 0.26)
-    put(sfx_impact(0.5, 140, 40), MAKE0, 0.45)
-    put(sfx_whoosh(0.3), MAKE0 + 0.55, 0.18)
-    put(sfx_chime(0.5), REPO0 + 0.05, 0.3)
 
     peak = float(np.max(np.abs(bed))) or 1.0
     bed = np.tanh(bed / peak * 1.1) * 0.92

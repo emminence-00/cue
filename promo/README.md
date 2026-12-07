@@ -4,17 +4,17 @@ The launch clip for the README and social posts, plus the material it was built 
 
 | File | What it is |
 | --- | --- |
-| `jjk-edit.mp4` | Master — 1920×1080, 30 fps, 29.4 s, H.264 + AAC (~50 MB) |
-| `jjk-edit-web.mp4` | README/web copy — 1280×720, same content (~4.6 MB) |
+| `jjk-edit.mp4` | Master — 1920×1080, 30 fps, 29.4 s, H.264 + AAC (~53 MB) |
+| `jjk-edit-web.mp4` | README/web copy — 1280×720, same content (~4.9 MB) |
 | `jjk.py` | Renderer: JJK character cards + live UI beats → ffmpeg |
 | `jjk/` | Character render art (`gojo`, `sukuna`, `yuji`, `megumi`, `nobara`) |
 | `shots3/` | App screenshots captured from a real 1440×900 session |
 | `shots/` | Older screenshot set, kept as a fallback |
-| `audio/Monkeys_Spinning_Monkeys.mp3` | Music bed — Kevin MacLeod, "Monkeys Spinning Monkeys" (CC BY) |
-| `audio/Sneaky_Snitch.mp3` | Alt music bed — Kevin MacLeod, "Sneaky Snitch" (CC BY) |
-| `audio/Fluffing_a_Duck.mp3` | Alt music bed — Kevin MacLeod, "Fluffing a Duck" (CC BY) |
+| `audio/Monkeys_Spinning_Monkeys.mp3` | Older draft bed — Kevin MacLeod, "Monkeys Spinning Monkeys" (CC BY), superseded |
+| `audio/Sneaky_Snitch.mp3` | Older draft bed — Kevin MacLeod, "Sneaky Snitch" (CC BY), superseded |
+| `audio/Fluffing_a_Duck.mp3` | Older draft bed — Kevin MacLeod, "Fluffing a Duck" (CC BY), superseded |
 | `audio/trailer.flac` | Older draft bed — "Raspberrymusic – Aliens" (CC BY), superseded |
-| `work/` | Preview frames — safe to delete (`rm -rf promo/work`) |
+| `work/` | Preview frames + downloaded music-library tracks — safe to delete (`rm -rf promo/work`) |
 
 ## What the clip is
 
@@ -50,15 +50,17 @@ A full render takes ~15 minutes on a laptop.
 
 ## Music
 
-The cut uses **"Monkeys Spinning Monkeys"** by Kevin MacLeod
-(`audio/Monkeys_Spinning_Monkeys.mp3`), licensed **CC BY** (incompetech.com).
-The bed is taken from the song's upbeat comic stretch and loudness-normalised
-to -14 LUFS; synthesized whooshes, impacts, ticks, risers and glitches are
-mixed under it and synced to each feature cut.
+The cut uses a track pulled straight from Cue's own **music library API**:
+`promo/work/track_long.mp3` — "La La La song (Electronic beat time and dream
+sequence)" by Lorenzo's Music (CC BY-SA 3.0, via Openverse/Jamendo). It was
+fetched from `http://localhost:3200/api/music/trending?view=licensed` and every
+cut is snapped to a detected onset in that track so the edit lands on the beat.
+Synthesized SFX were removed — the cut rides on the music alone.
 
-> **Attribution is required** wherever the clip is published:
-> *Music: Kevin MacLeod — "Monkeys Spinning Monkeys" (CC BY), via
-> incompetech.com.*
+The earlier Kevin MacLeod beds and "Raspberrymusic – Aliens" draft are no
+longer part of the cut.
 
-The earlier "Raspberrymusic – Aliens" bed (`audio/trailer.flac`) and the CC0
-Holst draft (`holst-mars.ogg`) are no longer part of the cut.
+> The track is CC BY-SA 3.0 — attribution is required wherever the clip is
+> published:
+> *Music: Lorenzo's Music — "La La La song (Electronic beat time and dream
+> sequence)" (CC BY-SA 3.0), via Openverse / Jamendo.*
