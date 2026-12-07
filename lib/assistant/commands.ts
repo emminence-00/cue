@@ -30,9 +30,15 @@ import type {
   EditorElement,
 } from "@/lib/editor/types";
 import type { FilterPreset } from "@/lib/editor/presets";
+import {
+  buildCounterKeyframes,
+  counterSteps,
+} from "@/lib/editor/counter";
+import type { CounterEffect, CounterFormat } from "@/lib/editor/effects";
 import type {
   AssistantCommand,
   CommandTarget,
+  CounterRequest,
   ResolvedCommand,
   SafeAudioFxPatch,
   SafeFlagPatch,
@@ -67,6 +73,7 @@ const BLEND_VALUES = new Set(BLEND_MODES.map((mode) => mode.id));
 const MASK_VALUES = new Set(MASKS.map((mask) => mask.id));
 const INTERPOLATION_VALUES = new Set(INTERPOLATIONS.map((mode) => mode.id));
 const RAMP_CURVES = new Set(["montage", "hero", "bullet"]);
+const COUNTER_EFFECT_VALUES = new Set<CounterEffect>(["none", "pop", "slam", "glow"]);
 const KEYFRAME_RANGES = new Map<KeyframeProperty, { min: number; max: number }>(
   KEYFRAME_PROPERTIES.map((property) => [property.id, { min: property.min, max: property.max }]),
 );
@@ -207,7 +214,8 @@ function safeAudioFx(raw: SafeAudioFxPatch | undefined): Partial<AudioLayer> | n
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-function findSegment(core: EditorCore, target: CommandTarget) {
+/** Shared with the auto-edit resolver so targets mean the same thing everywhere. */
+export function findSegment(core: EditorCore, target: CommandTarget) {
   const items = buildTimeline(core.segments, clipMap(core.clips));
   if (target === "selected") {
     const found = items.find((i) => i.seg.id === core.selectedId);
@@ -230,7 +238,8 @@ function findSegment(core: EditorCore, target: CommandTarget) {
   return item ? { id: item.seg.id, index: item.index, item } : null;
 }
 
-function findNamed<T extends { id: string }>(
+/** Shared with the auto-edit resolver so targets mean the same thing everywhere. */
+export function findNamed<T extends { id: string }>(
   list: T[],
   target: CommandTarget,
   selectedId: string | null,
@@ -271,7 +280,7 @@ function safeFx(raw: unknown): SegmentFX | null {
   num("fadeOut", 0, 30);
   num("x", 0, 1);
   num("y", 0, 1);
-  num("scale", 0.1, 4);
+  num("scale", 0.1, 8);
   num("rotation", -360, 360);
   num("opacity", 0, 1);
   num("crop", 0, 0.5);
@@ -299,7 +308,7 @@ function safeElementPatch(raw: unknown): Partial<EditorElement> | null {
   num("duration", MIN_CLIP, 100000);
   num("x", 0, 1);
   num("y", 0, 1);
-  num("scale", 0.1, 4);
+  num("scale", 0.1, 8);
   num("rotation", -360, 360);
   num("opacity", 0, 1);
   num("fontSize", 0.02, 0.3);
@@ -778,7 +787,121 @@ export function resolveCommands(
         break;
       }
 
-      case "flags": {
+      case "counter": {
+  const request = cmd;
+  const from = clamp(Number(request.from) || 0, -1000000, 1000000);
+  const to = clamp(Number(request.to) || 0, -1000000, 1000000);
+  if (from === to) break;
+  const askedStart = typeof request.start === "number" && Number.isFinite(request.start) && request.start >= 0 ? request.start : null;
+  const start = askedStart ?? Math.max(0, core.playhead);
+  const end =
+    typeof request.end === "number" && Number.isFinite(request.end) && request.end > start + 0.1
+      ? request.end
+      : start + 3;
+  const effect: CounterEffect =
+    request.effect !== undefined && COUNTER_EFFECT_VALUES.has(request.effect) ? request.effect : "pop";
+  const interpolation: Interpolation =
+    request.interpolation && INTERPOLATION_VALUES.has(request.interpolation)
+      ? request.interpolation
+      : "easeOut";
+  const prefix = typeof request.prefix === "string" ? request.prefix.slice(0, 4) : "";
+  const suffix = typeof request.suffix === "string" ? request.suffix.slice(0, 4) : "";
+  const format: CounterFormat = {
+    decimals: clamp(Math.round(Number(request.decimals) || 0), 0, 3),
+    grouping: request.grouping !== false,
+    ...(prefix ? { prefix } : {}),
+    ...(suffix ? { suffix } : {}),
+  };
+  const label = String(request.label ?? "").trim().slice(0, 80);
+
+  // A counter needs a text element. Use the named/selected one when it shows
+  // text, otherwise lay down a new centred element so the edit still lands.
+  const found = findNamed(
+    core.elements,
+    request.target ?? "selected",
+    core.selectedElementId,
+    (e) => `${e.label} ${e.text ?? ""}`,
+  );
+  const element = found && (found.kind === "text" || found.kind === "caption" || found.kind === "sticker") ? found : null;
+
+  const created: EditorElement | null = element
+    ? null
+    : {
+        id: uid("elem"),
+        kind: "text",
+        label: label || "Count",
+        text: label || "Count",
+        start,
+        duration: Math.max(0.5, end - start),
+        x: clamp(Number(request.x ?? 0.5), 0, 1),
+        y: clamp(Number(request.y ?? 0.5), 0, 1),
+        scale: 1,
+        opacity: 1,
+        rotation: 0,
+        animation: "none",
+        filter: "none",
+        fontSize: clamp(Number(request.fontSize ?? 0.12), 0.02, 0.3),
+        color: typeof request.color === "string" ? request.color.slice(0, 40) : "#ffffff",
+        bold: request.bold !== false,
+        align: request.align === "left" || request.align === "right" ? request.align : "center",
+        background: request.background === true,
+        counter: format,
+      };
+
+  const targetId = element?.id ?? created!.id;
+  // Replacing a count must not stack frames on top of the old one: drop the
+  // old counter and the pulses it laid inside this window.
+  const doomed = core.keyframes
+    .filter(
+      (k) =>
+        k.targetId === targetId &&
+        (k.property === "counter" ||
+          ((k.property === "scale" || k.property === "brightness") &&
+            k.time >= start - 0.05 &&
+            k.time <= end + 0.4)),
+    )
+    .map((k) => k.id);
+
+  const actions: EditorAction[] = [];
+  if (created) {
+    actions.push({ type: "addElement", element: created }, { type: "selectElement", id: created.id });
+  } else if (element) {
+    // Keep the element covering the window it is counting across.
+    const nextStart = Math.min(element.start, start);
+    actions.push({
+      type: "updateElement",
+      id: element.id,
+      patch: {
+        counter: format,
+        start: nextStart,
+        duration: Math.max(element.duration, end - nextStart),
+        ...(label ? { label, text: label } : {}),
+      },
+    });
+  }
+  if (doomed.length > 0) actions.push({ type: "removeKeyframes", ids: doomed });
+  actions.push(
+    ...buildCounterKeyframes({ targetId, from, to, start, end, effect, interpolation }).map((keyframe) => ({
+      type: "addKeyframe" as const,
+      keyframe,
+    })),
+  );
+
+  const steps = counterSteps(from, to);
+  out.push({
+    action: { type: "batch", actions },
+    label: element
+      ? `Counting ${from} to ${to}${suffix} on “${element.label}”`
+      : `Added a counter from ${from} to ${to}${suffix}`,
+  });
+  if (steps > 1 && effect !== "none") {
+    // Note the flourish in the label so a silent count is never claimed to have one.
+    out[out.length - 1].label += ` with a ${effect} on each number`;
+  }
+  break;
+}
+
+case "flags": {
         const found = findSegment(core, cmd.target);
         const patch = safeFlags(cmd.patch);
         if (!found || !patch) break;

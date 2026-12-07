@@ -1,29 +1,91 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-@theme {
-  /* Mono Dark: near-black canvas, hairline rules, monochrome ink — no chrome colour. */
-  --color-app: #0c0c0c;
-  --color-surface: #141414;
-  --color-panel: #101010;
-  --color-subtle: #1e1e1e;
-  --color-line: #262626;
-  --color-ink: #f5f5f5;
-  --color-secondary: #a1a1a6;
-  --color-onactive: #0c0c0c;
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: #bdbdbd;
+  --color-secondary-foreground: #0a0a0a;
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* App-specific tokens (kept for existing editor classes). */
+  --color-app: var(--app);
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-onactive: var(--primary-foreground);
   --color-viewer: #000000;
-  --color-danger: #f87171;
+  --color-danger: var(--destructive);
+  --color-cta: var(--primary);
+  --color-cta-hover: #e5e5e5;
 
   /* Legacy aliases still used by the settings/templates screens. */
-  --color-paper: #f5f5f5;
-  --color-mute: #8b8b90;
-  --color-raised: #1e1e1e;
-  --color-panel2: #141414;
-  --color-accent: #f5f5f5;
-  --color-warm: #a1a1a6;
-  --color-focus: #f5f5f5;
+  --color-paper: var(--ink);
+  --color-mute: var(--muted-foreground);
+  --color-raised: var(--subtle);
+  --color-panel2: var(--surface);
+  --color-warm: #f5c76a;
+  --color-focus: var(--ring);
 
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* One motion token: a fast, flat ease-out. Everything that responds to the
+     pointer uses it, so hover/press feel immediate rather than floaty. */
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  --radius: 0.625rem;
+  /* True black, high-contrast neutral system. */
+  --background: #000000;
+  --foreground: #fafafa;
+  --card: #0a0a0a;
+  --card-foreground: #fafafa;
+  --popover: #0a0a0a;
+  --popover-foreground: #fafafa;
+  --primary: #fafafa;
+  --primary-foreground: #0a0a0a;
+  --secondary: #171717;
+  --secondary-foreground: #fafafa;
+  --muted: #171717;
+  --muted-foreground: #b3b3b3;
+  --accent: #f5f5f5;
+  --accent-foreground: #0a0a0a;
+  --destructive: #ef4444;
+  --border: #2a2a2a;
+  --input: #2a2a2a;
+  --ring: #d4d4d4;
+
+  /* App-specific surfaces. */
+  --app: #000000;
+  --surface: #0f0f0f;
+  --panel: #0a0a0a;
+  --subtle: #1a1a1a;
+  --line: #262626;
+  --ink: #f5f5f5;
 }
 
 * {
@@ -46,7 +108,7 @@
 }
 .editor-scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: #3f3f46;
+  background: #525252;
 }
 .editor-scroll::-webkit-scrollbar-thumb:hover {
   background: #52525b;
@@ -64,8 +126,8 @@ body {
 }
 
 ::selection {
-  background: var(--color-ink);
-  color: var(--color-app);
+  background: var(--color-cta);
+  color: #ffffff;
 }
 
 /* Full-bleed NLE shell: one flat surface, divided by 1px rules. */
@@ -101,7 +163,7 @@ body {
 /* Slim, quiet scrollbars that stay visible enough to show what can scroll. */
 html {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
 ::-webkit-scrollbar {
   width: 6px;
@@ -111,64 +173,101 @@ html {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.28);
   border-radius: 99px;
   border: none;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.45);
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-:focus-visible,
-.field:focus-visible,
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.field:focus-visible {
+  outline: none;
+}
 input[type="range"]:focus-visible {
-  outline: 2px solid var(--color-ink);
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
 
-/* --- controls ---------------------------------------------------------- */
+/* --- controls: glass pills, soft depth --------------------------------- */
 
 :where(.btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 32px;
-  padding: 0 11px;
+  min-height: 34px;
+  padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: 2px;
-  font-size: 12px;
-  font-weight: 550;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms var(--ease-snappy),
+    border-color 120ms var(--ease-snappy),
+    box-shadow 120ms var(--ease-snappy),
+    color 120ms var(--ease-snappy),
+    transform 90ms var(--ease-snappy);
 }
 .btn:hover:not(:disabled) {
   background: var(--color-subtle);
 }
 .btn:active:not(:disabled) {
-  background: var(--color-line);
+  transform: scale(0.97);
 }
 .btn:disabled {
   opacity: 0.38;
   cursor: not-allowed;
 }
 .btn-primary {
-  background: var(--color-ink);
-  color: var(--color-onactive);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #f5f5f5 0%, #d4d4d4 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+  color: #0a0a0a;
 }
 .btn-primary:hover:not(:disabled) {
-  background: #d4d4d4;
+  background: linear-gradient(180deg, #ffffff 0%, #e5e5e5 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 4px 20px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.4);
 }
 .btn-primary:active:not(:disabled) {
-  background: var(--color-ink);
+  background: linear-gradient(180deg, #ededed 0%, #d4d4d4 100%);
+}
+/* A light sweep passes across the fill on hover (editor buttons only). */
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.7) 50%, transparent 60%);
+  transform: translateX(-130%);
+  transition: transform 640ms var(--ease-snappy);
+  pointer-events: none;
+  border-radius: inherit;
+}
+.btn-primary:hover::after {
+  transform: translateX(130%);
 }
 .btn-outline {
-  border-color: var(--color-line);
-  background: transparent;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
   color: var(--color-ink);
+}
+.btn-outline:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 .btn-quiet {
   color: var(--color-secondary);
@@ -180,29 +279,37 @@ input[type="range"]:focus-visible {
   color: var(--color-danger);
 }
 .btn-xs {
-  min-height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
 }
 
 :where(.icon-btn) {
   display: inline-flex;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  border-radius: 2px;
+  border-radius: 10px;
   color: var(--color-secondary);
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms var(--ease-snappy),
+    color 120ms var(--ease-snappy),
+    transform 90ms var(--ease-snappy);
 }
 .icon-btn:hover:not(:disabled) {
-  background: var(--color-subtle);
+  background: rgba(255, 255, 255, 0.07);
   color: var(--color-ink);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
 }
 .icon-btn[data-active="true"] {
-  background: var(--color-ink);
-  color: var(--color-onactive);
+  background: #f5f5f5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  color: #0a0a0a;
 }
 .icon-btn:disabled {
   opacity: 0.32;
@@ -211,26 +318,39 @@ input[type="range"]:focus-visible {
 
 .field {
   width: 100%;
-  min-height: 30px;
-  padding: 0 9px;
-  background: var(--color-app);
-  border: 1px solid var(--color-line);
-  border-radius: 2px;
+  min-height: 36px;
+  padding: 0 12px;
+  background: #1a1a1a;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  box-shadow: none;
   color: var(--color-ink);
-  font-size: 12px;
+  font-size: 12.5px;
   outline: none;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 140ms var(--ease-snappy),
+    box-shadow 180ms var(--ease-snappy),
+    background-color 140ms var(--ease-snappy);
 }
 .field::placeholder {
-  color: #6e6e73;
+  color: #8a8a8a;
+  transition: color 200ms var(--ease-snappy);
+}
+.field:hover:not(:focus) {
+  background: #1f1f1f;
+  border-color: transparent;
 }
 .field:focus {
-  border-color: #52525b;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06);
+  background: #1f1f1f;
+  border-color: #525252;
+  box-shadow: none;
+}
+.field:focus::placeholder {
+  color: #a3a3a3;
 }
 textarea.field {
   min-height: 72px;
-  padding: 8px 9px;
+  padding: 9px 12px;
   resize: vertical;
   line-height: 1.5;
 }
@@ -248,40 +368,58 @@ textarea.field {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--color-line);
-  border-radius: 2px;
-  background: var(--color-surface);
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
   color: var(--color-secondary);
   font-size: 10px;
   font-weight: 500;
   white-space: nowrap;
 }
+/* Clickable chips (suggestions, quick picks) answer the pointer. */
+button.chip,
+a.chip {
+  transition:
+    background-color 120ms var(--ease-snappy),
+    border-color 120ms var(--ease-snappy),
+    color 120ms var(--ease-snappy),
+    transform 90ms var(--ease-snappy);
+}
+button.chip:hover,
+a.chip:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #fafafa;
+}
+button.chip:active {
+  transform: scale(0.97);
+}
 
 .segmented {
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--color-line);
-  border-radius: 2px;
-  background: var(--color-surface);
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
 }
 .segmented > button {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 2px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
   color: var(--color-secondary);
   font-size: 11px;
-  font-weight: 550;
-  transition: background-color 120ms ease, color 120ms ease;
+  font-weight: 600;
+  transition: background-color 120ms var(--ease-snappy), color 120ms var(--ease-snappy), box-shadow 120ms var(--ease-snappy);
 }
 .segmented > button:hover {
   color: var(--color-ink);
 }
 .segmented > button[data-active="true"] {
-  background: var(--color-subtle);
-  color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-line);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fafafa;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
 
 input[type="range"] {
@@ -290,7 +428,7 @@ input[type="range"] {
   width: 100%;
   height: 3px;
   border-radius: 99px;
-  background: #303030;
+  background: #3a3a3a;
   cursor: pointer;
 }
 input[type="range"]::-webkit-slider-thumb {
@@ -298,13 +436,18 @@ input[type="range"]::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--color-ink);
+  background: #f5f5f5;
   border: 2px solid var(--color-app);
-  box-shadow: 0 0 0 1px #3f3f46;
-  transition: transform 120ms ease;
+  box-shadow: 0 0 0 1px #525252;
+  transition: transform 100ms var(--ease-snappy);
 }
 input[type="range"]::-webkit-slider-thumb:hover {
   transform: scale(1.15);
+  box-shadow: 0 0 0 1px #737373, 0 0 12px rgba(255, 255, 255, 0.25);
+}
+input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.28);
+  box-shadow: 0 0 0 1px #737373, 0 0 16px rgba(255, 255, 255, 0.35);
 }
 
 /* --- editor surfaces --------------------------------------------------- */
@@ -319,11 +462,17 @@ input[type="range"]::-webkit-slider-thumb:hover {
   justify-content: center;
   gap: 3px;
   color: var(--color-secondary);
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 110ms var(--ease-snappy),
+    color 110ms var(--ease-snappy),
+    transform 90ms var(--ease-snappy);
 }
 .rail-btn:hover {
   background: var(--color-subtle);
   color: var(--color-ink);
+}
+.rail-btn:active {
+  transform: scale(0.96);
 }
 .rail-btn[data-active="true"] {
   color: var(--color-ink);
@@ -335,15 +484,28 @@ input[type="range"]::-webkit-slider-thumb:hover {
   top: 9px;
   bottom: 9px;
   width: 2px;
-  background: var(--color-ink);
+  background: var(--color-accent);
+  animation: cue-rise-in 140ms var(--ease-snappy) both;
 }
 .rail-btn[data-active="true"]::after {
   content: "";
   position: absolute;
   inset: 6px;
-  border-radius: 2px;
-  background: var(--color-subtle);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
   z-index: -1;
+}
+
+/* The active indicator grows out of the left edge instead of popping in. */
+@keyframes cue-rise-in {
+  from {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 .panel-heading {
@@ -378,39 +540,78 @@ input[type="range"]::-webkit-slider-thumb:hover {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-line);
-  border-radius: 2px;
+  border-radius: 8px;
   background: var(--color-surface);
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color 130ms var(--ease-snappy),
+    background-color 130ms var(--ease-snappy),
+    box-shadow 130ms var(--ease-snappy);
 }
 .media-tile:hover {
-  border-color: #52525b;
+  border-color: #525252;
 }
 .media-tile[data-selected="true"] {
-  border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px #e5e5e5, 0 0 16px rgba(255, 255, 255, 0.08);
+}
+/* The frame zooms a hair inside its tile on hover — photo-rule 1.02–1.03. */
+.media-tile .media-thumb {
+  transition: transform 240ms var(--ease-snappy);
+}
+.media-tile:hover .media-thumb {
+  transform: scale(1.03);
 }
 
 .timeline-clip {
   position: absolute;
   overflow: hidden;
   border: 1px solid var(--color-line);
-  border-radius: 2px;
+  border-radius: 7px;
   background: var(--color-surface);
   color: var(--color-ink);
   cursor: grab;
   user-select: none;
-  transition: border-color 100ms ease, filter 100ms ease;
+  transition: border-color 100ms var(--ease-snappy), box-shadow 100ms var(--ease-snappy);
 }
 .timeline-clip:hover {
-  border-color: #52525b;
+  border-color: #525252;
 }
 .timeline-clip[data-selected="true"] {
-  border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink), 0 0 0 1px var(--color-ink);
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px #e5e5e5, 0 0 0 1px #e5e5e5, 0 0 14px rgba(255, 255, 255, 0.06);
   z-index: 4;
 }
 .timeline-clip:active {
   cursor: grabbing;
+}
+
+/* Clip thumbnails sit under a top scrim so the label stays readable over
+   bright footage; selection lifts the frame instead of adding colour. */
+.timeline-clip .clip-thumb {
+  opacity: 0.4;
+  transition: opacity 130ms var(--ease-snappy);
+}
+.timeline-clip:hover .clip-thumb {
+  opacity: 0.5;
+}
+.timeline-clip[data-selected="true"] .clip-thumb {
+  opacity: 0.55;
+}
+.timeline-clip .clip-scrim {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 24px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent);
+  pointer-events: none;
+}
+.timeline-clip .wave-peak {
+  background: #737373;
+  opacity: 0.75;
+  transition: background-color 120ms var(--ease-snappy), opacity 120ms var(--ease-snappy);
+}
+.timeline-clip[data-selected="true"] .wave-peak {
+  background: var(--color-accent);
+  opacity: 0.85;
 }
 
 /* Audio lanes carry a quiet waveform grain so they read as real tracks in the
@@ -419,10 +620,10 @@ input[type="range"]::-webkit-slider-thumb:hover {
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.01) 72%, transparent);
 }
 .audio-lane-body {
-  background-color: #1a1c1d;
+  background-color: #111111;
   background-image:
-    repeating-linear-gradient(90deg, rgba(245, 245, 245, 0.04) 0 1px, transparent 1px 10px),
-    linear-gradient(180deg, transparent 48%, rgba(245, 245, 245, 0.035) 50%, transparent 52%);
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 10px),
+    linear-gradient(180deg, transparent 48%, rgba(255, 255, 255, 0.04) 50%, transparent 52%);
 }
 .audio-lane-body[data-muted="true"] {
   filter: saturate(0.4) brightness(0.8);
@@ -457,6 +658,37 @@ input[type="range"]::-webkit-slider-thumb:hover {
   opacity: 1;
 }
 
+/* Per-layer remove control. It stays out of the way until the layer is
+   hovered, selected or focused, so every clip, element and audio layer can be
+   deleted in place without hunting for a toolbar button. */
+.timeline-clip-delete {
+  position: absolute;
+  top: 1px;
+  /* Inset from the right edge so the 8px trim-out handle stays grabbable. */
+  right: 10px;
+  z-index: 6;
+  display: flex;
+  height: 14px;
+  width: 14px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  background: rgba(12, 12, 12, 0.75);
+  color: var(--color-secondary);
+  opacity: 0;
+  transition: opacity 100ms ease, color 100ms ease;
+}
+.timeline-clip-delete:hover,
+.timeline-clip-delete:focus-visible {
+  color: var(--color-danger);
+  opacity: 1;
+}
+.timeline-clip:hover .timeline-clip-delete,
+.timeline-clip[data-selected="true"] .timeline-clip-delete,
+.timeline-clip:focus-within .timeline-clip-delete {
+  opacity: 1;
+}
+
 .ruler-tick {
   position: absolute;
   top: 0;
@@ -472,7 +704,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #3f3f46;
+  background: #525252;
 }
 
 @keyframes cue-fade-in {
@@ -494,9 +726,9 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .timeline-clip[data-dragging="true"] {
   z-index: 6;
-  border-color: var(--color-ink);
+  border-color: var(--color-accent);
   filter: brightness(1.1);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px var(--color-ink);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px var(--color-accent);
 }
 
 .timeline-snap-guide {
@@ -510,14 +742,14 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .timeline-range-handle:hover > span:first-child,
 .timeline-range-handle:focus-visible > span:first-child {
-  background: var(--color-ink);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18);
 }
 
 .keyframe-diamond:hover,
 .keyframe-diamond:focus-visible {
-  background: var(--color-ink);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18);
 }
 
 .timeline-marker:hover {
@@ -561,14 +793,16 @@ html[data-reduced-motion="true"] *::after {
 
 html[data-contrast="high"] {
   --color-app: #000000;
-  --color-surface: #050505;
+  --color-surface: #000000;
   --color-panel: #000000;
-  --color-subtle: #1a1a1a;
-  --color-line: #a1a1a6;
+  --color-subtle: #171717;
+  --color-line: #d4d4d4;
   --color-ink: #ffffff;
   --color-secondary: #ffffff;
   --color-viewer: #000000;
   --color-focus: #ffffff;
+  --color-cta: #ffffff;
+  --color-cta-hover: #e5e5e5;
 }
 html[data-contrast="high"] .timeline-clip,
 html[data-contrast="high"] .media-tile,
@@ -581,12 +815,27 @@ html[data-contrast="high"] :focus-visible {
 }
 
 button:focus-visible,
-[role="button"]:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+  outline: none !important;
+  box-shadow: none;
+}
+
+input,
+textarea,
+select {
+  outline: none;
+}
+
+.field,
+.field:focus,
+.field:hover {
+  outline: none;
 }
 
 @media (forced-colors: active) {
@@ -610,17 +859,17 @@ textarea:focus-visible {
   }
 }
 
-/* One flat surface for every settings/library card. */
+/* One soft surface for every settings/library card. */
 :where(.card) {
   border: 1px solid var(--color-line);
-  border-radius: 2px;
+  border-radius: 14px;
   background: var(--color-surface);
 }
 .card-hover {
-  transition: border-color 160ms ease;
+  transition: border-color 140ms var(--ease-snappy);
 }
 .card-hover:hover {
-  border-color: #52525b;
+  border-color: #525252;
 }
 :where(.btn-ghost) {
   color: var(--color-secondary);
@@ -635,9 +884,12 @@ textarea:focus-visible {
 }
 
 :where(.dialog-card) {
-  border: 1px solid var(--color-line);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
   background: var(--color-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 :where(.skip-link) {
   position: fixed;
@@ -696,5 +948,473 @@ textarea:focus-visible {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* --- landing page ------------------------------------------------------- */
+
+/* Equal edges for every landing section. */
+.land-wrap {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+@media (max-width: 640px) {
+  .land-wrap {
+    padding-inline: 18px;
+  }
+}
+
+/* A section is one or two screens; the hero is exactly one. No glow washes:
+   depth comes from hairlines and surface steps, the way the editor does it. */
+.land-section {
+  padding-block: 72px;
+}
+@media (min-width: 768px) {
+  .land-section {
+    padding-block: 104px;
+  }
+}
+
+/* Hero: one screen. Copy on the left, the real editor on the right, both
+   optically centred against each other. The app view is wider than the page's
+   content column, so the hero gets its own wrap. */
+.land-hero {
+  position: relative;
+  display: flex;
+  min-height: calc(100svh - 64px);
+  align-items: center;
+  overflow: hidden;
+}
+.hero-wrap {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: 24px;
+  padding-block: 36px;
+}
+.hero-split {
+  display: grid;
+  gap: 44px;
+  align-items: center;
+}
+@media (min-width: 1024px) {
+  .hero-split {
+    grid-template-columns: minmax(0, 30rem) minmax(0, 1fr);
+    gap: 56px;
+  }
+}
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+}
+.hero-frame {
+  position: relative;
+}
+
+/* Scroll reveals: one restrained rise, applied once. */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 640ms var(--ease-snappy),
+    transform 640ms var(--ease-snappy);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+.reveal.reveal-in {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+/* One entrance on load; everything below rests. */
+@keyframes land-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.land-enter {
+  animation: land-rise 560ms var(--ease-snappy) both;
+}
+.land-enter-2 {
+  animation: land-rise 560ms var(--ease-snappy) 90ms both;
+}
+.land-enter-3 {
+  animation: land-rise 560ms var(--ease-snappy) 180ms both;
+}
+
+/* Cards are one flat surface a step above the page, with a hairline. Nothing
+   lifts, nothing glows. */
+.land-card {
+  border: 1px solid #232323;
+  border-radius: 14px;
+  background: #0f0f0f;
+  transition:
+    border-color 140ms var(--ease-snappy),
+    background-color 140ms var(--ease-snappy);
+}
+.land-card:hover {
+  border-color: #343434;
+  background: #121212;
+}
+
+/* Hero buttons: flat fill, square corners, no sheen. */
+.btn-hero-primary {
+  border-radius: 8px;
+  background: var(--color-ink);
+  color: var(--color-onactive);
+  transition:
+    background-color 120ms var(--ease-snappy),
+    transform 90ms var(--ease-snappy);
+}
+.btn-hero-primary:hover {
+  background: #ffffff;
+}
+.btn-hero-primary:active {
+  transform: scale(0.98);
+}
+.btn-hero-ghost {
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-ink);
+  transition:
+    border-color 120ms var(--ease-snappy),
+    background-color 120ms var(--ease-snappy),
+    transform 90ms var(--ease-snappy);
+}
+.btn-hero-ghost:hover {
+  border-color: #4a4a4a;
+  background: var(--color-panel);
+}
+.btn-hero-ghost:active {
+  transform: scale(0.98);
+}
+
+/* Section labels: mono, sentence case, one number. The NLE's voice. */
+.eyebrow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  color: var(--color-secondary);
+}
+.eyebrow__n {
+  color: var(--color-mute);
+}
+
+/* Nav and text links draw an underline instead of recolouring. */
+.land-link {
+  position: relative;
+}
+.land-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 160ms var(--ease-snappy);
+}
+.land-link:hover::after {
+  transform: scaleX(1);
+}
+
+/* --- landing app-frame mock (the real editor, miniatures) ---------------- */
+
+/* One hairline, one radius. The frame is the page's only big object, so it
+   gets a quiet neutral shadow instead of a coloured glow. */
+.mock-frame {
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  background: var(--color-panel);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+
+.mock {
+  border: 1px solid #1f1f1f;
+  background: #0b0b0b;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: left;
+}
+.mock-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
+  padding: 7px 10px;
+}
+.mock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-accent);
+}
+/* The viewer is a letterboxed black box, like the real one: fixed height, the
+   16:9 frame centred inside it. No stretching, no cropping of the mock. */
+.mock-view {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+}
+/* Stand-in "footage": pure CSS light, no photographs anywhere on the page. */
+.mock-scene {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(58% 34% at 72% 34%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03) 58%, transparent 74%),
+    linear-gradient(180deg, #1a1a1a 0%, #111111 52%, #080808 53%, #0f0f0f 100%);
+}
+/* A horizon and a low light — reads as a shot, not abstract art. */
+.mock-scene::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 52%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.mock-scene::after {
+  content: "";
+  position: absolute;
+  right: 18%;
+  top: 30%;
+  width: 60px;
+  height: 60px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.08) 62%, transparent 74%);
+  filter: blur(1px);
+}
+.mock-ruler {
+  display: flex;
+  align-items: flex-end;
+  height: 14px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-app);
+  color: #a3a3a3;
+  font-family: var(--font-mono);
+  font-size: 7px;
+}
+.mock-ruler span {
+  border-left: 1px solid #3a3a3a;
+  padding-left: 3px;
+}
+.mock-clip {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-surface);
+}
+.mock-clip .bars {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 42%;
+  padding: 0 3px 2px;
+  opacity: 0.55;
+}
+.mock-clip .bars i {
+  flex: 1;
+  background: #b4b4b4;
+}
+.mock-chat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mock-bubble {
+  max-width: 92%;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 6px 9px;
+  color: var(--color-secondary);
+}
+.mock-bubble.user {
+  align-self: flex-end;
+  background: var(--color-ink);
+  border-color: transparent;
+  color: var(--color-onactive);
+}
+.mock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  color: #e5e5e5;
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+/* Miniature timeline for the auto-edit cards; pure CSS, always renders.
+   The track is a recessed well and the clips sit a step above it, the way the
+   real timeline reads. */
+.mock-tl {
+  position: relative;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid #232323;
+  border-radius: 8px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 12px),
+    #000000;
+}
+.mock-tl .seg {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  border: 1px solid #3a3a3a;
+  border-radius: 5px;
+  background: #1b1b1b;
+}
+.mock-tl .gap {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(251, 113, 133, 0.18) 0 3px,
+    transparent 3px 7px
+  );
+}
+.mock-tl .tick {
+  position: absolute;
+  top: 4px;
+  width: 1px;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.6);
+}
+.mock-tl .head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-accent);
+}
+.mock-tl .head::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -3px;
+  border: 3.5px solid transparent;
+  border-top-color: var(--color-accent);
+}
+.mock-tl .wave {
+  position: absolute;
+  inset: auto 4px 4px 4px;
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 40%;
+  opacity: 0.6;
+}
+.mock-tl .wave i {
+  flex: 1;
+  background: #b4b4b4;
+}
+.mock-tl .ramp {
+  position: absolute;
+  inset: auto 4px 4px 4px;
+  height: 26%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.1));
+  clip-path: polygon(0 100%, 0 30%, 12% 100%, 100% 100%, 100% 26%, 86% 100%);
+  opacity: 0.7;
+}
+
+/* The page's one texture: a waveform lane, drawn in glyphs the way Cue draws a
+   track. It sits under the hero copy, like an audio lane above the timeline.
+   Deterministic index math — same on both renders. */
+.wave-lane {
+  position: relative;
+  margin-top: 36px;
+  height: 64px;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.wave-lane__strip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 12px;
+  letter-spacing: 4px;
+  white-space: pre;
+  color: #d4d4d4;
+  opacity: 0.075;
+  user-select: none;
+}
+
+/* The signature: the page is a timeline. One playhead tracks the hero scroll
+   and reads out its timecode, so you always know where in the page you are. */
+.playhead {
+  position: absolute;
+  top: 72px;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.playhead__line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(245, 245, 245, 0.42), rgba(245, 245, 245, 0.05));
+  will-change: transform;
+}
+.playhead__head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 1px;
+  will-change: transform;
+}
+.playhead__head::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border: 4px solid transparent;
+  border-top-color: #f5f5f5;
+}
+.playhead__time {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #a1a1a6;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .playhead {
+    display: none;
   }
 }

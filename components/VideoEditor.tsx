@@ -9,6 +9,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import Link from "next/link";
 import {
   Check,
   ChevronLeft,
@@ -62,11 +63,17 @@ import { editorReducer } from "@/lib/editor/reducer";
 import { projectDuration } from "@/lib/editor/duration";
 import {
   emptyCore,
+  isAudioLayerHidden,
+  isAudioLayerLocked,
+  isElementHidden,
+  isElementLocked,
   type EditorAction,
   type EditorCore,
   type EditorElement,
   type AudioLayer,
+  type TrackKind,
 } from "@/lib/editor/types";
+import { DEFAULT_CLIP_SECONDS } from "@/lib/editor/constants";
 import {
   audioLayerGain,
   audioTrackGain,
@@ -110,6 +117,7 @@ import {
   serializeProjectFile,
 } from "@/lib/editor/projectFile";
 import { buildSnapshot } from "@/lib/assistant/prompt";
+import { useClipImporter } from "@/lib/clips/studio";
 import {
   kindOf,
   overlayElement,
@@ -126,18 +134,33 @@ import { speechFileName } from "@/lib/voice/files";
 import AssetSearch from "./AssetSearch";
 import ChatPanel from "./ChatPanel";
 import EditorTimeline, { type TimelineHandle } from "./EditorTimeline";
-import { TOOLS, type ToolSection } from "./editor/Sidebar";
+import MusicLibrary from "./MusicLibrary";
+import {
+  TOOLS,
+  TOOL_DIVIDERS_BEFORE,
+  ASSISTANT_TOOLS,
+  ASSISTANT_SECTIONS,
+  type ToolSection,
+} from "./editor/Sidebar";
 import { MediaLibraryPanel, LookToolsPanel, TextToolsPanel } from "./editor/LibraryPanels";
 import PropertiesPanel from "./editor/PropertiesPanel";
 import AIMediaPanel from "./editor/AIMediaPanel";
 import CutoutPanel from "./editor/CutoutPanel";
 import ColorPanel from "./editor/ColorPanel";
 import FrameToolsPanel from "./editor/FrameToolsPanel";
-import PilotPanel from "./editor/PilotPanel";
+import AssistantPanel, { assistantSurfaceOf } from "./editor/AssistantPanel";
+import QuickEditsPanel from "./editor/QuickEditsPanel";
+import ReferencePanel from "./ReferencePanel";
+import BriefPanel from "./editor/BriefPanel";
+import { buildBrief } from "@/lib/brief/build";
+import type { BriefPlan, BriefRequest } from "@/lib/brief/types";
+import type { ClipTransform } from "./editor/CanvasStage";
+import type { KeyframeProperty } from "@/lib/editor/effects";
 import VoicePanel, { type SpeechImport } from "./editor/VoicePanel";
 import CanvasStage, { CANVAS_OVERSCROLL } from "./editor/CanvasStage";
-import ReferencePanel from "./ReferencePanel";
 import { useReferenceStudio, type ReferenceStudio } from "@/lib/reference/studio";
+import { buildReplayCore } from "@/lib/replay/rebuild";
+import type { ReplayOptions, ReplayRecipe } from "@/lib/replay/types";
 import {
   applyStyle,
   decodeStyle,
@@ -299,6 +322,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [briefBusy, setBriefBusy] = useState<string | null>(null);
+  const [briefError, setBriefError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState(0);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [activeTool, setActiveTool] = useState<ToolSection>(initialTool);
@@ -337,7 +362,9 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   const [previewClipId, setPreviewClipId] = useState<string | null>(null);
   const [viewerScale, setViewerScale] = useState(1);
   const [previewSpeed, setPreviewSpeed] = useState(1);
-  const [mobileTab, setMobileTab] = useState<"media" | "timeline" | "properties" | "assistant">("media");
+  const [mobileTab, setMobileTab] = useState<"media" | "timeline" | "properties" | "assistant">(
+    initialTool === "assistant" ? "assistant" : "media",
+  );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [ask, setAsk] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
@@ -345,6 +372,9 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   const [assistantProvider, setAssistantProvider] = useState<string | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  // Don't write preferences back until the saved copy has been loaded, otherwise
+  // the default values overwrite it on mount (and again under Strict Mode).
+  const [prefsReady, setPrefsReady] = useState(false);
   const [boot, setBoot] = useState<{ label: string; value: number } | null>({
     label: "Starting editor",
     value: 6,
@@ -383,6 +413,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   const coreRef = useRef(core);
   const selectElementRef = useRef<(id: string | null) => void>(() => undefined);
   const previewRef = useRef<{ id: string; patch: Partial<EditorElement> } | null>(null);
+  const previewSegmentRef = useRef<{ id: string; patch: Partial<ClipTransform> } | null>(null);
   const messagesRef = useRef(messages);
   const clipsRef = useRef(core.clips);
   const exportRef = useRef<() => void>(() => undefined);
@@ -412,6 +443,41 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   if (!core.playing) playheadRef.current = core.playhead;
 
   const act = useCallback((action: EditorAction) => dispatch(action), []);
+
+  // One deletion path for every surface (properties, timeline toolbar, keyboard).
+  // Selection helpers can leave selectedId null while multiSelectedIds is set,
+  // so checking the group first is what makes the button work in every case.
+  const deleteSelection = useCallback(() => {
+    const c = coreRef.current;
+    const lockedElement = c.multiSelectedIds.length
+      ? c.elements.find((el) => c.multiSelectedIds.includes(el.id) && isElementLocked(el, c.tracks))
+      : c.selectedElementId
+        ? c.elements.find((el) => el.id === c.selectedElementId && isElementLocked(el, c.tracks))
+        : undefined;
+    const lockedAudio = c.multiSelectedIds.length
+      ? c.audioLayers.find((a) => c.multiSelectedIds.includes(a.id) && isAudioLayerLocked(a, c.tracks))
+      : c.selectedAudioId
+        ? c.audioLayers.find((a) => a.id === c.selectedAudioId && isAudioLayerLocked(a, c.tracks))
+        : undefined;
+    const lockedSegment = c.multiSelectedIds.length
+      ? c.tracks.find((t) => t.kind === "main" && t.locked)
+      : c.selectedId && c.tracks.find((t) => t.kind === "main")?.locked
+        ? c.tracks.find((t) => t.kind === "main")
+        : undefined;
+    if (lockedElement || lockedAudio || lockedSegment) {
+      setNotice("That layer is locked. Unlock it before deleting.");
+      return;
+    }
+    if (c.multiSelectedIds.length > 0) {
+      act({ type: "removeMany", ids: c.multiSelectedIds });
+    } else if (c.selectedId) {
+      act({ type: "remove", id: c.selectedId });
+    } else if (c.selectedElementId) {
+      act({ type: "removeElement", id: c.selectedElementId });
+    } else if (c.selectedAudioId) {
+      act({ type: "removeAudioLayer", id: c.selectedAudioId });
+    }
+  }, [act]);
 
   // Long-running import work gets a visible, steadily advancing bar. The value
   // creeps while files are decoded and jumps to 100 when the work commits.
@@ -506,22 +572,11 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     .find((clip) => clip?.kind === "image") ?? null;
   const previewClip = previewClipId ? byId.get(previewClipId) : undefined;
 
-  const choices = useMemo(
-    () =>
-      items.map((i) => ({
-        id: i.seg.id,
-        index: i.index + 1,
-        name: i.clip.name,
-        duration: i.duration,
-      })),
-    [items],
-  );
-
   const shortcutClashes = useMemo(() => new Set(conflicts(prefs.shortcuts).flat()), [prefs.shortcuts]);
 
   const openTool = (tool: ToolSection) => {
     setActiveTool(tool);
-    if (isMobile) setMobileTab(tool === "assistant" ? "assistant" : "media");
+    if (isMobile) setMobileTab(ASSISTANT_SECTIONS.has(tool) ? "assistant" : "media");
     else patchPanels({ libraryOpen: true });
     if (tool === "assistant") {
       window.setTimeout(() => chatInputRef.current?.focus(), 0);
@@ -534,8 +589,10 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     setPrefs(saved);
     setPreviewSpeed(saved.playback.speed);
     setIsMac(/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent));
+    setPrefsReady(true);
   }, []);
   useEffect(() => {
+    if (!prefsReady) return;
     if (prefs.accessibility.highContrast) document.documentElement.dataset.contrast = "high";
     else delete document.documentElement.dataset.contrast;
     document.documentElement.dataset.reducedMotion = String(prefs.accessibility.reducedMotion);
@@ -544,7 +601,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     document.documentElement.dataset.editorTool = prefs.tool;
     document.documentElement.style.fontSize = `${Math.round(16 * prefs.accessibility.scale)}px`;
     savePrefs(prefs);
-  }, [prefs]);
+  }, [prefs, prefsReady]);
 
   useEffect(() => {
     if (!notice) return;
@@ -934,10 +991,23 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       }
 
       const item = itemAt(items, t);
-      if (item) {
+      const mainTrack = core.tracks.find((tr) => tr.kind === "main");
+      if (item && !mainTrack?.hidden) {
         ensureMedia(item.clip);
-        const drawn = drawBaseClip(ctx, item, t, (id) => mediaRef.current.get(id), w, h, {
-          keyframes: core.keyframes,
+        // A live transform gesture overrides the clip's own keyframes on the
+        // dragged properties, so the preview shows the drag, not the animation.
+        const previewSeg = previewSegmentRef.current;
+        const previewItem =
+          previewSeg && item.seg.id === previewSeg.id
+            ? { ...item, seg: { ...item.seg, fx: { ...item.seg.fx, ...previewSeg.patch } } }
+            : item;
+        const previewKeyframes = previewSeg
+          ? core.keyframes.filter(
+              (k) => !(k.targetId === previewSeg.id && Object.keys(previewSeg.patch).includes(k.property)),
+            )
+          : core.keyframes;
+        const drawn = drawBaseClip(ctx, previewItem, t, (id) => mediaRef.current.get(id), w, h, {
+          keyframes: previewKeyframes,
           transitions: core.transitions,
         });
         if (!drawn) {
@@ -951,7 +1021,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           }
         }
         for (const transition of core.transitions) {
-          if (transition.duration <= 0) continue;
+          if (transition.enabled === false || transition.duration <= 0) continue;
           const incoming = transition.toId === item.seg.id;
           const outgoing = transition.fromId === item.seg.id;
           if (!incoming && !outgoing) continue;
@@ -984,6 +1054,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       }
 
       for (const element of core.elements) {
+        // A hidden element or a hidden lane is never drawn to the canvas.
+        if (isElementHidden(element, core.tracks)) continue;
         // Direct canvas dragging paints through a draft patch so a drag is one
         // undoable action instead of one action per pointer-move event.
         const preview = previewRef.current?.id === element.id ? previewRef.current.patch : null;
@@ -992,7 +1064,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         drawElement(ctx, drawn, t, (id) => overlayLookup(id), w, h, { keyframes: core.keyframes });
       }
     },
-    [frame, core.elements, core.keyframes, core.transitions, items, byId, previewClipId, ensureMedia, ensureOverlayMedia, overlayLookup],
+    [frame, core.tracks, core.elements, core.keyframes, core.transitions, items, byId, previewClipId, ensureMedia, ensureOverlayMedia, overlayLookup],
   );
 
   const syncMedia = useCallback(
@@ -1021,6 +1093,11 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
 
       for (const element of core.elements) {
         if (element.kind !== "video" || !element.clipId) continue;
+        if (isElementHidden(element, core.tracks)) {
+          const hidden = overlayMediaRef.current.get(element.id);
+          if (hidden instanceof HTMLVideoElement && !hidden.paused) hidden.pause();
+          continue;
+        }
         const el = overlayMediaRef.current.get(element.id);
         if (!(el instanceof HTMLVideoElement)) continue;
         const inWindow = t >= element.start && t < element.start + element.duration;
@@ -1044,6 +1121,11 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       for (const layer of core.audioLayers) {
         const el = ensureLayerMedia(layer, byId);
         if (!el) continue;
+        // A hidden lane (or a muted track) never plays in preview.
+        if (isAudioLayerHidden(layer, core.tracks)) {
+          if (!el.paused) el.pause();
+          continue;
+        }
         const inWindow = t >= layer.start && t < layer.start + layer.duration;
         if (!inWindow) {
           if (!el.paused) el.pause();
@@ -1090,7 +1172,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   useEffect(() => {
     drawAt(playheadRef.current);
     paintPlayhead(playheadRef.current);
-  }, [core.aspect, items, core.selectedId, core.elements, previewClipId, isMobile, drawAt, paintPlayhead]);
+    // Track flags (hidden/locked) change what is drawn, so they repaint too.
+  }, [core.aspect, core.tracks, items, core.selectedId, core.elements, previewClipId, isMobile, drawAt, paintPlayhead]);
 
   useEffect(() => {
     if (!core.playing || total <= 0) {
@@ -1154,9 +1237,59 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     [act, pauseAll, syncMedia, drawAt, paintPlayhead],
   );
 
+  /**
+   * Selecting a timeline clip brings the playhead inside it — the way
+   * selecting an overlay already does — so the preview shows that clip and
+   * its transform handles. Scrubbing away afterwards stays free: this only
+   * reacts to the selected clip CHANGING, not to playhead movement.
+   */
+  const followedSelectionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (core.selectedId === followedSelectionRef.current) return;
+    followedSelectionRef.current = core.selectedId;
+    if (!core.selectedId) return;
+    const item = buildTimeline(core.segments, clipMap(core.clips)).find((i) => i.seg.id === core.selectedId);
+    if (!item) return;
+    if (core.playhead < item.start || core.playhead >= item.start + item.duration) {
+      seekTo(item.start + Math.min(0.2, item.duration / 3));
+    }
+  }, [core.selectedId, core.segments, core.clips, core.playhead, seekTo]);
+
   const prepareClip = useCallback(
     async (file: File, knownDuration?: number): Promise<QClip> => prepareMediaFile(file, knownDuration),
     [],
+  );
+
+  /**
+   * Effects on cuts: decode the file once, then drop one copy on audio lane 2
+   * at every cut boundary as a single undoable batch.
+   */
+  const addSfxOnCuts = useCallback(
+    async (files: File[], times: number[]) => {
+      const file = files[0];
+      if (!file || times.length === 0) return;
+      setError("");
+      beginJob("Placing effects", `${times.length} cut${times.length === 1 ? "" : "s"}`);
+      try {
+        const clip = await prepareClip(file);
+        const actions: EditorAction[] = [
+          { type: "addMedia", clips: [clip], segments: [] },
+          ...times.map((time) => ({
+            type: "addAudioLayer" as const,
+            layer: { ...makeAudioLayer(clip.id, Math.max(0, time), clip.duration, 2), fadeIn: 0, fadeOut: Math.min(0.4, clip.duration / 2) },
+          })),
+        ];
+        dispatch({ type: "batch", actions });
+        setNotice(`${clip.name} placed on ${times.length} cut${times.length === 1 ? "" : "s"} (A2)`);
+        patchPanels({ timelineOpen: true });
+        setMobileTab("timeline");
+        endJob("Effects placed", `${times.length} hits on A2`);
+      } catch (cause) {
+        abortJob();
+        setError(cause instanceof Error ? cause.message : "Could not place that effect.");
+      }
+    },
+    [prepareClip, beginJob, endJob, abortJob, patchPanels],
   );
 
   const addFiles = useCallback(
@@ -1280,6 +1413,83 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     [prepareClip, beginJob, endJob, abortJob],
   );
 
+  /**
+   * Files dropped straight onto a timeline lane. They are imported exactly like
+   * a picker import, then placed on the lane that was dropped on — V1 gets a
+   * sequence clip, V2/T1 a canvas overlay, A-lanes an audio layer.
+   */
+  const addFilesToLane = useCallback(
+    async (
+      files: File[],
+      lane: { kind: TrackKind; id: string; label: string },
+      at: number,
+      beforeId: string | null,
+    ) => {
+      const usable = files.filter(supported);
+      if (usable.length === 0) {
+        // A .cue project is not media; open it like any other project drop.
+        const project = files.find((file) => isCueProjectFile(file.name));
+        if (project) {
+          void openProjectFile(project);
+          return;
+        }
+        setError("Those files are not video, photo or audio media.");
+        return;
+      }
+      setError("");
+      beginJob("Importing media", `${usable.length} file${usable.length === 1 ? "" : "s"}`);
+      try {
+        const clips: QClip[] = [];
+        for (const file of usable) {
+          setJob((current) =>
+            current ? { ...current, label: `Reading ${file.name}`, detail: `${clips.length + 1} of ${usable.length}` } : current,
+          );
+          clips.push(await prepareClip(file));
+        }
+        const laneNumber = Number(lane.label.slice(1)) || 1;
+        const actions: EditorAction[] = [{ type: "addMedia", clips, segments: [] }];
+        // Reversed so each clip still lands in front of the same neighbour: the
+        // first file ends up leftmost in the drop order.
+        for (const clip of [...clips].reverse()) {
+          if (lane.kind === "main" && clip.kind !== "audio") {
+            actions.push({
+              type: "insertSegment",
+              clipId: clip.id,
+              beforeId,
+              duration: DEFAULT_CLIP_SECONDS,
+            });
+          } else if (clip.kind === "audio") {
+            const targetLane = lane.kind === "audio" ? laneNumber : 1;
+            actions.push({
+              type: "addAudioLayer",
+              layer: makeAudioLayer(clip.id, at, Math.min(clip.duration, 30), targetLane),
+            });
+          } else {
+            actions.push({
+              type: "addElement",
+              element: overlayElement(clip, at, { x: 0.5, y: 0.5 }, lane.kind === "main" ? undefined : lane.id),
+            });
+          }
+        }
+        dispatch({ type: "batch", actions });
+        patchPanels({ timelineOpen: true });
+        setMobileTab("timeline");
+        const shortened =
+          lane.kind === "main" && clips.some((clip) => clip.kind !== "audio" && clip.duration > DEFAULT_CLIP_SECONDS);
+        setNotice(
+          shortened
+            ? `Added to ${lane.label} as ${DEFAULT_CLIP_SECONDS}s clips — drag a clip's right edge to lengthen it`
+            : `${clips.length} file${clips.length === 1 ? "" : "s"} added to ${lane.label}`,
+        );
+        endJob("Import complete", `${clips.length} file${clips.length === 1 ? "" : "s"} ready`);
+      } catch (cause) {
+        abortJob();
+        setError(cause instanceof Error ? cause.message : "Could not import those files.");
+      }
+    },
+    [prepareClip, beginJob, endJob, abortJob],
+  );
+
   /** Web images dropped on the preview become placed media, just like local files. */
   const addImageUrlAtPoint = useCallback(
     async (rawUrl: string, x: number, y: number) => {
@@ -1397,6 +1607,62 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     [prepareClip, beginJob, endJob, abortJob],
   );
 
+  /** Shared plan+fetch+dispatch for both brief entry points (topic or script). */
+  const runBriefPlan = useCallback(
+    async (payload: Record<string, unknown>, workingLabel: string) => {
+      setBriefError("");
+      setBriefBusy("Planning the beats…");
+      try {
+        const res = await fetch("/api/brief", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...payload, aspect: coreRef.current.aspect }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Brief planning failed.");
+        const plan = data.plan as BriefPlan | undefined;
+        if (!plan?.beats?.length) throw new Error("The planner returned no beats.");
+
+        const built = await buildBrief(plan, coreRef.current, (stage, done, total) =>
+          setBriefBusy(`${stage} (${Math.min(done, total)}/${total})`),
+        );
+        if (built.action.type !== "batch" || built.action.actions.length === 0) {
+          throw new Error("No free media was found for this topic.");
+        }
+        dispatch(built.action);
+        setNotice(built.summary.join(" "));
+        patchPanels({ timelineOpen: true });
+        setMobileTab("timeline");
+      } catch (cause) {
+        setBriefError(cause instanceof Error ? cause.message : "Could not build that cut.");
+      } finally {
+        setBriefBusy(null);
+      }
+    },
+    [patchPanels],
+  );
+
+  /**
+   * Brief → cut: plan the beats (AI when a key exists, deterministic
+   * otherwise), fetch freely licensed media beat by beat, then dispatch the
+   * whole cut as ONE batch so a single undo removes it.
+   */
+  const buildBriefCut = useCallback(
+    async (request: BriefRequest) => {
+      await runBriefPlan({ topic: request.topic, runtime: request.runtime, music: request.music }, "Planning");
+    },
+    [runBriefPlan],
+  );
+
+  /** Script mode: the pasted narration IS the plan — deterministic, instant. */
+  const buildBriefFromScript = useCallback(
+    async (script: string, music: boolean) => {
+      setBriefBusy("Reading the script…");
+      await runBriefPlan({ script, music }, "Reading");
+    },
+    [runBriefPlan],
+  );
+
   const addAiTitle = useCallback(
     (title: string) => {
       act({ type: "addElement", element: makeTextElement(title, coreRef.current.playhead, "title") });
@@ -1408,6 +1674,16 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
   // Files can be dropped anywhere in the window, as before.
   useEffect(() => {
     let depth = 0;
+    let lastMove = 0;
+    // Every path that ends a drag must clear the overlay. Preview/library drops
+    // call stopPropagation (and invalid files never call an importer at all),
+    // so a bubble-only reset used to leave the dark "Drop media anywhere"
+    // overlay stuck over the editor.
+    const clear = () => {
+      depth = 0;
+      lastMove = 0;
+      setDraggingFiles(false);
+    };
     const typesOf = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []);
     const hasFiles = (e: DragEvent) => typesOf(e).includes("Files");
     // Web image drags carry a URL rather than a File. Prevent the browser from
@@ -1417,30 +1693,30 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       if (!hasFiles(e) && !hasUrl(e)) return;
       e.preventDefault();
       depth += 1;
+      lastMove = Date.now();
       setDraggingFiles(true);
     };
     const onOver = (e: DragEvent) => {
       if (!hasFiles(e) && !hasUrl(e)) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      lastMove = Date.now();
     };
     const onLeave = (e: DragEvent) => {
-      if (!hasFiles(e) && !hasUrl(e)) return;
+      if (depth === 0) return;
+      // Some browsers clear dataTransfer.types on dragleave, and leaving the
+      // window has no relatedTarget. Only ignore events still inside the page.
+      if (!hasFiles(e) && !hasUrl(e) && e.relatedTarget !== null) return;
       depth = Math.max(0, depth - 1);
-      if (depth === 0) setDraggingFiles(false);
+      if (depth === 0) clear();
     };
+    const onDropEnd = () => clear();
     const onDrop = (e: DragEvent) => {
       if (!hasFiles(e) && !hasUrl(e) && !(e.dataTransfer?.files?.length ?? 0)) return;
       // A targeted drop (library, canvas, timeline lane) already handled this
       // file list. Without this guard it would be imported a second time.
-      if (e.defaultPrevented) {
-        depth = 0;
-        setDraggingFiles(false);
-        return;
-      }
+      if (e.defaultPrevented) return;
       e.preventDefault();
-      depth = 0;
-      setDraggingFiles(false);
       const dropped = Array.from(e.dataTransfer?.files ?? []);
       const project = dropped.find((item) => isCueProjectFile(item.name));
       if (project) {
@@ -1450,15 +1726,29 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       // A drop with no specific target fills the library, never the timeline.
       if (dropped.length) void addFiles(dropped, "library");
     };
+    // Capture phase runs before a drop target can stop propagation.
     window.addEventListener("dragenter", onEnter);
     window.addEventListener("dragover", onOver);
     window.addEventListener("dragleave", onLeave);
+    window.addEventListener("dragend", onDropEnd, true);
+    window.addEventListener("drop", onDropEnd, true);
     window.addEventListener("drop", onDrop);
+    window.addEventListener("blur", onDropEnd);
+    // Cancelling an OS-file drag with Escape may not fire drop or dragend in
+    // this document. dragover repeats while a drag is live, so a short idle
+    // timeout is a safe last resort against a stuck overlay.
+    const watchdog = window.setInterval(() => {
+      if (depth > 0 && Date.now() - lastMove > 2000) clear();
+    }, 500);
     return () => {
+      window.clearInterval(watchdog);
       window.removeEventListener("dragenter", onEnter);
       window.removeEventListener("dragover", onOver);
       window.removeEventListener("dragleave", onLeave);
+      window.removeEventListener("dragend", onDropEnd, true);
+      window.removeEventListener("drop", onDropEnd, true);
       window.removeEventListener("drop", onDrop);
+      window.removeEventListener("blur", onDropEnd);
     };
   }, [addFiles]);
 
@@ -1565,7 +1855,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       } else if (hit("handTool")) {
         e.preventDefault();
         patchPrefs({ tool: "hand" });
-        setNotice("Hand tool — drag the ruler to pan");
+        setNotice("Hand tool — the preview will not move objects until you switch back (V)");
       } else if (hit("zoomTool")) {
         e.preventDefault();
         patchPrefs({ tool: "zoom" });
@@ -1601,11 +1891,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           const layer = c.audioLayers.find((a) => a.id === c.selectedAudioId);
           if (layer) clipboardRef.current = { kind: "audio", data: { ...layer } };
         }
-        if (hit("cut") && clipboardRef.current) {
-          if (c.selectedElementId) act({ type: "removeElement", id: c.selectedElementId });
-          else if (c.selectedId) act({ type: "remove", id: c.selectedId });
-          else if (c.selectedAudioId) act({ type: "removeAudioLayer", id: c.selectedAudioId });
-        }
+        if (hit("cut") && clipboardRef.current) deleteSelection();
       } else if (hit("paste")) {
         e.preventDefault();
         const copied = clipboardRef.current;
@@ -1629,10 +1915,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         void saveProject(c).then(setSavedAt);
         void saveProjectFile();
       } else if (hit("delete")) {
-        if (c.multiSelectedIds.length > 1) act({ type: "removeMany", ids: c.multiSelectedIds });
-        else if (c.selectedId) act({ type: "remove", id: c.selectedId });
-        else if (c.selectedElementId) act({ type: "removeElement", id: c.selectedElementId });
-        else if (c.selectedAudioId) act({ type: "removeAudioLayer", id: c.selectedAudioId });
+        e.preventDefault();
+        deleteSelection();
       } else if (hit("zoomIn")) {
         e.preventDefault();
         timelineRef.current?.zoomIn();
@@ -1678,7 +1962,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         if (elementId && !(e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           const el = c.elements.find((item) => item.id === elementId);
-          if (el && !el.locked) {
+          if (el && !isElementLocked(el, c.tracks)) {
             act({
               type: "updateElement",
               id: elementId,
@@ -1693,7 +1977,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         if (!elementId || e.metaKey || e.ctrlKey) return;
         e.preventDefault();
         const el = c.elements.find((item) => item.id === elementId);
-        if (el && !el.locked) {
+        if (el && !isElementLocked(el, c.tracks)) {
           const dir = e.key === "ArrowUp" ? -1 : 1;
           act({
             type: "updateElement",
@@ -1705,7 +1989,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [act, isMac, items, patchPrefs, prefs.playback.frameRate, prefs.shortcuts, remapAction, seekTo, setNotice, settingsOpen, togglePlay, toggleTimeline, total]);
+  }, [act, deleteSelection, isMac, items, patchPrefs, prefs.playback.frameRate, prefs.shortcuts, remapAction, seekTo, setNotice, settingsOpen, togglePlay, toggleTimeline, total]);
 
   const removeClip = (id: string) => {
     const clip = core.clips.find((c) => c.id === id);
@@ -1751,6 +2035,9 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
             return true;
           }
           dispatch({ type: "replaceCore", core: result.core });
+          // The Style mode mirrors whatever recipe the chat just applied, so it
+          // can re-apply it later without asking again.
+          referenceStudioRef.current?.setDecodedStyle(decoded);
           setNotice(`Rebuilt the edit in ${decoded.recipe.name} style`);
           if (isMobile) setMobileTab("timeline");
           setMessages((prev) => [
@@ -1783,9 +2070,15 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           }
         }
 
-        // Link-in-chat: "copy this yt short" becomes a real decode+rebuild.
+        // Link-in-chat: "copy this yt short" becomes a real decode+rebuild. An
+        // import request ("import this tiktok", "add this clip") is not a copy
+        // of an editing style — it goes to the assistant's importClip command.
         const linkMatch = text.match(/https?:\/\/[^\s)]+/i);
-        if (linkMatch && /\b(copy|recreate|remake|like this|use this|same as|do this|watch|apply|replicate)\b/i.test(text)) {
+        if (
+          linkMatch &&
+          /\b(copy|recreate|remake|like this|same as|do this|watch|apply|replicate)\b/i.test(text) &&
+          !/\b(import|add|download|grab|pull)\b/i.test(text)
+        ) {
           try {
             const studio = referenceStudioRef.current;
             if (!studio) throw new Error("Reference tools aren't ready yet. Try again.");
@@ -1835,6 +2128,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           coreRef.current,
           data.assets ?? [],
           (label) => setJob((current) => (current ? { ...current, label, detail: "Free media" } : current)),
+          { geminiKey: clipVisionKey },
         );
         const { resolved, newClips, attributions, failures } = prepared;
         if (usesAssets) {
@@ -1984,6 +2278,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         // Leave the last 30% of the progress bar for the MP4 conversion.
         setProgress(Math.round(Math.min(1, globalTime / total) * 70));
         for (const element of coreRef.current.elements) {
+          // Hidden lanes are left out of the exported file, matching the preview.
+          if (isElementHidden(element, coreRef.current.tracks)) continue;
           if (element.kind === "video" && element.clipId) {
             let node = overlayVideos.get(element.id);
             if (!node) {
@@ -2005,6 +2301,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           drawElement(ctx, element, globalTime, getOverlayForExport, w, h);
         }
         for (const layer of coreRef.current.audioLayers) {
+          // Hidden lanes are left out of the exported file, matching the preview.
+          if (isAudioLayerHidden(layer, coreRef.current.tracks)) continue;
           const inWindow = globalTime >= layer.start && globalTime < layer.start + layer.duration;
           let node = layerNodes.get(layer.id);
           if (inWindow && !node) {
@@ -2026,6 +2324,11 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
         }
       };
 
+      // A hidden main lane exports only its overlays, never the base sequence.
+      const mainHidden = Boolean(
+        coreRef.current.tracks.find((tr) => tr.kind === "main")?.hidden,
+      );
+
       for (const item of items) {
         const { clip, seg, duration } = item;
         const speed = seg.fx?.speed ?? 1;
@@ -2046,7 +2349,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
             const loop = () => {
               const elapsed = (performance.now() - started) / 1000;
               const globalTime = doneDuration + elapsed;
-              if (rv.readyState >= 2 && rv.videoWidth) {
+              if (rv.readyState >= 2 && rv.videoWidth && !mainHidden) {
                 const drawCtx = ctx;
                 drawCtx.save();
                 const fx = seg.fx ?? {};
@@ -2055,7 +2358,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
                 const drawn = drawBaseClip(drawCtx, fakeItem, globalTime, (id) => (id === clip.id ? rv : undefined), w, h);
                 drawCtx.restore();
                 if (!drawn) drawCover(drawCtx, rv, rv.videoWidth, rv.videoHeight, w, h);
-              } else {
+              } else if (!mainHidden) {
                 drawAudioCard(ctx, w, h, clip.name, elapsed);
               }
               drawLayers(globalTime);
@@ -2081,7 +2384,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           await new Promise<void>((resolve) => {
             const loop = () => {
               const elapsed = (performance.now() - started) / 1000;
-              drawAudioCard(ctx, w, h, clip.name, elapsed);
+              if (!mainHidden) drawAudioCard(ctx, w, h, clip.name, elapsed);
               drawLayers(doneDuration + elapsed);
               if (elapsed >= duration || ra.currentTime >= seg.out - 0.03) resolve();
               else requestAnimationFrame(loop);
@@ -2100,8 +2403,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
               ctx.fillStyle = "#111214";
               ctx.fillRect(0, 0, w, h);
               const fakeItem = { index: item.index, seg, clip, start: doneDuration, end: doneDuration + duration, duration };
-              const drawn = drawBaseClip(ctx, fakeItem, doneDuration + elapsed, () => img, w, h);
-              if (!drawn) drawCover(ctx, img, img.naturalWidth, img.naturalHeight, w, h);
+              const drawn = mainHidden ? false : drawBaseClip(ctx, fakeItem, doneDuration + elapsed, () => img, w, h);
+              if (!drawn && !mainHidden) drawCover(ctx, img, img.naturalWidth, img.naturalHeight, w, h);
               drawLayers(doneDuration + elapsed);
               if (elapsed >= duration) resolve();
               else requestAnimationFrame(loop);
@@ -2203,6 +2506,36 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     previewRef.current = null;
     drawAt(playheadRef.current);
   }, [drawAt]);
+  /** Live patch of the selected main clip, painted without history. */
+  const previewSegment = useCallback(
+    (id: string, patch: Partial<ClipTransform>) => {
+      const previous = previewSegmentRef.current?.id === id ? previewSegmentRef.current.patch : {};
+      previewSegmentRef.current = { id, patch: { ...previous, ...patch } };
+      drawAt(playheadRef.current);
+    },
+    [drawAt],
+  );
+  /** One transform gesture on the main clip = one undo step. */
+  const commitSegment = useCallback(
+    (id: string, patch: Partial<ClipTransform>) => {
+      previewSegmentRef.current = null;
+      if (!coreRef.current.segments.some((s) => s.id === id)) return;
+      // The manual transform wins: drop keyframes on the dragged properties
+      // so an old animation can't yank the clip back.
+      const dragged = Object.keys(patch) as KeyframeProperty[];
+      const doomed = coreRef.current.keyframes
+        .filter((k) => k.targetId === id && dragged.includes(k.property))
+        .map((k) => k.id);
+      act({
+        type: "batch",
+        actions: [
+          { type: "segmentFX", id, patch },
+          ...(doomed.length ? [{ type: "removeKeyframes" as const, ids: doomed }] : []),
+        ],
+      });
+    },
+    [act],
+  );
   const commitElement = useCallback(
     (id: string, patch: Partial<EditorElement>) => {
       previewRef.current = null;
@@ -2329,8 +2662,33 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     },
     [act, byId, core.segments, items],
   );
-  const insertSegment = (clipId: string, beforeId: string | null) =>
-    act({ type: "insertSegment", clipId, beforeId });
+
+  /** Music tool fallback: put a clip's sound on A1, trimmed segment first. */
+  const extractAudioFromClip = useCallback(
+    (clipId: string) => {
+      const clip = byId.get(clipId);
+      if (!clip) return;
+      const segment =
+        core.segments.find((item) => item.clipId === clipId && item.id === core.selectedId) ??
+        core.segments.find((item) => item.clipId === clipId);
+      if (segment) {
+        extractAudio(segment.id);
+        return;
+      }
+      const layer: AudioLayer = makeAudioLayer(
+        clipId,
+        playheadRef.current,
+        Math.max(0.2, clip.duration),
+        1,
+      );
+      act({ type: "addAudioLayer", layer });
+      setNotice(`Extracted audio from “${clip.name}” onto A1.`);
+    },
+    [act, byId, core.segments, core.selectedId, extractAudio, playheadRef],
+  );
+
+  const insertSegment = (clipId: string, beforeId: string | null, duration?: number) =>
+    act({ type: "insertSegment", clipId, beforeId, duration });
 
   const applyFilter = (preset: Parameters<typeof filterCss>[0]) => {
     if (core.selectedId) act({ type: "segmentFX", id: core.selectedId, patch: { filter: preset } });
@@ -2368,21 +2726,82 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     [act],
   );
 
+  /** Import the reference file as a real clip, then replay it as one undo step. */
+  const replayReference = useCallback(
+    (file: File, recipe: ReplayRecipe, options: ReplayOptions) => {
+      beginJob("Preparing exact replay", file.name);
+      void (async () => {
+        try {
+          const clip = await prepareMediaFile(file, recipe.source.duration);
+          const current = coreRef.current;
+          const withClip: EditorCore = { ...current, clips: [...current.clips, clip] };
+          const result = buildReplayCore({
+            recipe,
+            core: withClip,
+            referenceClipId: clip.id,
+            options,
+          });
+          if (!result) throw new Error("The reference clip could not be prepared for replay.");
+          act({ type: "replaceCore", core: result.core });
+          setNotice(result.steps.join(" · "));
+          patchPanels({ timelineOpen: true });
+          setMobileTab("timeline");
+          endJob("Replay ready", `${recipe.source.duration.toFixed(1)}s`);
+        } catch (cause) {
+          abortJob();
+          setError(cause instanceof Error ? cause.message : "Could not replay that reference.");
+        }
+      })();
+    },
+    [act, patchPanels],
+  );
+
   const referenceStudio = useReferenceStudio({
     core,
     aiConfigured: assistantMode === "ai",
     onApply: applyGeneratedCore,
+    onReplay: replayReference,
     onNotice: setNotice,
   });
   referenceStudioRef.current = referenceStudio;
 
+  // In-memory vision key shared by the Assistant panel's Clips mode and the
+  // chat's importClip command: it never reaches a Cue route or disk.
+  const [clipVisionKey, setClipVisionKey] = useState("");
+  const clipImporter = useClipImporter({
+    core,
+    geminiKey: clipVisionKey,
+    onApply: (actions, label) => {
+      act({ type: "batch", actions });
+      setNotice(label);
+    },
+    onNotice: setNotice,
+    onError: setError,
+  });
+
   const library = (
     <>
-      {activeTool === "ai" ? (
-        <ReferencePanel
+      {ASSISTANT_SECTIONS.has(activeTool) ? (
+        <AssistantPanel
+          surface={assistantSurfaceOf(activeTool)}
           core={core}
-          aiConfigured={assistantMode === "ai"}
+          messages={messages}
+          busy={chatBusy}
+          mode={assistantMode}
+          provider={assistantProvider}
+          keyConfigured={providerStatus?.configured ?? false}
           studio={referenceStudio}
+          clips={clipImporter}
+          clipVisionKey={clipVisionKey}
+          onClipVisionKey={setClipVisionKey}
+          aiConfigured={assistantMode === "ai"}
+          onSend={sendChat}
+          onUndo={() => act({ type: "undo" })}
+          onBuild={buildBriefCut}
+          onBuildFromScript={buildBriefFromScript}
+          briefBusy={briefBusy}
+          briefError={briefError}
+          inputRef={chatInputRef}
         />
       ) : activeTool === "assets" ? (
         <AssetSearch
@@ -2390,9 +2809,16 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           onAdd={(files) => void addFiles(files, "library")}
           onAddAudio={(files) => void addFiles(files, "layers")}
         />
-      ) : activeTool === "media" || activeTool === "audio" || activeTool === "music" ? (
+      ) : activeTool === "music" ? (
+        <MusicLibrary
+          core={core}
+          onAddAudio={(files) => void addFiles(files, "layers")}
+          onAddSfx={(files, times) => void addSfxOnCuts(files, times)}
+          onExtractAudio={extractAudioFromClip}
+        />
+      ) : activeTool === "media" || activeTool === "audio" ? (
         <MediaLibraryPanel
-          section={activeTool === "audio" || activeTool === "music" ? "audio" : "media"}
+          section={activeTool === "audio" ? "audio" : "media"}
           core={core}
           onOpenPicker={openPicker}
           onFindMusic={() => {
@@ -2417,22 +2843,6 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           onImport={importSpeech}
           onAddTitle={addAiTitle}
         />
-      ) : activeTool === "assistant" ? (
-        <ChatPanel
-          messages={messages}
-          busy={chatBusy}
-          mode={assistantMode}
-          provider={assistantProvider}
-          choices={choices}
-          selectedId={core.selectedId}
-          timelineOpen
-          canUndo={state.past.length > 0}
-          onSend={sendChat}
-          inputRef={chatInputRef}
-          onSelect={(id) => act({ type: "select", id })}
-          onToggleTimeline={() => setMobileTab("timeline")}
-          onUndo={() => act({ type: "undo" })}
-        />
       ) : activeTool === "effects" || activeTool === "transitions" || activeTool === "filters" ? (
         <LookToolsPanel section={activeTool} core={core} onAction={act} onFilter={applyFilter} onFade={applyFade} />
       ) : activeTool === "aimedia" ? (
@@ -2440,6 +2850,9 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           core={core}
           getFrame={() => canvasRef.current}
           onImport={importCloudMedia}
+          onDescribe={(clipId, description) =>
+            act({ type: "updateClip", id: clipId, patch: { description: description ?? undefined } })
+          }
           onNotice={setNotice}
           onError={setError}
         />
@@ -2462,9 +2875,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           onSegmentPatch={(patch) => core.selectedId && act({ type: "segmentFX", id: core.selectedId, patch })}
           onAspect={(aspect) => act({ type: "aspect", value: aspect })}
         />
-      ) : activeTool === "pilot" ? (
-        <PilotPanel core={core} onAction={act} onNotice={setNotice} onBeats={detectBeatsForClip} />
-      ) : (
+      ) : activeTool === "text" || activeTool === "stickers" || activeTool === "captions" ? (
         <TextToolsPanel
           section={activeTool}
           core={core}
@@ -2472,7 +2883,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           onSelectElement={selectElement}
           onRemoveElement={(id) => act({ type: "removeElement", id })}
         />
-      )}
+      ) : null}
     </>
   );
 
@@ -2488,11 +2899,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       onElementLayer={(dir) => core.selectedElementId && act({ type: "elementLayer", id: core.selectedElementId, dir })}
       onDuplicateElement={() => core.selectedElementId && act({ type: "duplicateElement", id: core.selectedElementId })}
       onAudioPatch={(patch) => core.selectedAudioId && act({ type: "updateAudioLayer", id: core.selectedAudioId, patch })}
-      onDelete={() => {
-        if (core.selectedId) act({ type: "remove", id: core.selectedId });
-        else if (core.selectedElementId) act({ type: "removeElement", id: core.selectedElementId });
-        else if (core.selectedAudioId) act({ type: "removeAudioLayer", id: core.selectedAudioId });
-      }}
+      onDelete={deleteSelection}
       onSplit={() => act({ type: "split", at: playheadRef.current })}
       onDuplicate={() => core.selectedId && act({ type: "duplicate", id: core.selectedId })}
       onToggleTrack={() => {
@@ -2519,16 +2926,16 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
       snapping={prefs.snapping.enabled}
       snapThreshold={prefs.snapping.thresholdPx}
       showSnapGuides={prefs.snapping.showGuides}
-      minZoom={prefs.zoom.min}
-      maxZoom={prefs.zoom.max}
       autoScroll={prefs.playback.autoScroll}
       onAction={act}
+      onDeleteSelection={deleteSelection}
       onSeek={seekTo}
       onSelectElement={selectElement}
       onAddElement={addElementAction}
       onAddAudio={addAudio}
       onAddOverlay={(clipId, start, trackId) => addOverlay(clipId, start, trackId)}
       onInsertSegment={insertSegment}
+      onDropFiles={(files, lane, at, beforeId) => void addFilesToLane(files, lane, at, beforeId)}
       onNotice={setNotice}
     />
   );
@@ -2547,6 +2954,28 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           }}
         >
           <canvas ref={canvasRef} className="h-full w-full object-contain" />
+          {prefs.tool !== "select" && !previewClipId && (
+            <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between bg-black/70 px-2 py-1 text-[10px] text-white">
+              <span>
+                {prefs.tool === "hand"
+                  ? "Hand tool — the preview will not move objects"
+                  : prefs.tool === "blade"
+                    ? "Blade tool — click a clip to cut it"
+                    : prefs.tool === "zoom"
+                      ? "Zoom tool — click the ruler to zoom"
+                      : prefs.tool === "marker"
+                        ? "Marker tool — click the ruler to add a marker"
+                        : "Text tool — click the frame to add text"}
+              </span>
+              <button
+                type="button"
+                className="ml-2 rounded-sm border border-white/40 px-1.5 py-0.5 text-[10px] hover:bg-white/20"
+                onClick={() => patchPrefs({ tool: "select" })}
+              >
+                Back to Select
+              </button>
+            </div>
+          )}
           {!previewClipId && (
             <CanvasStage
               core={core}
@@ -2555,6 +2984,8 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
               onPreview={previewElement}
               onCancelPreview={cancelPreview}
               onCommit={commitElement}
+              onSegmentPreview={previewSegment}
+              onSegmentCommit={commitSegment}
               onPlaceText={placeText}
               onDropClip={(clipId, x, y) => addOverlay(clipId, playheadRef.current, { x, y })}
               onDropFiles={(files, x, y) => void addFilesAtPoint(files, x, y)}
@@ -2564,6 +2995,7 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
               snapThresholdPx={prefs.snapping.thresholdPx}
               onAddKeyframe={addCanvasKeyframe}
               onZoom={toggleViewerScale}
+              onNotice={setNotice}
             />
           )}
           {previewClipId && (
@@ -2692,23 +3124,46 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
     </div>
   );
 
-  const topTool = (tool: (typeof TOOLS)[number]) => {
+  /**
+   * One navbar button. The editor navbar is two groups of labelled items — the
+   * manual tools, then the AI surfaces — because a rail of icons (or a strip of
+   * a strip) is what made this editor feel unusable at 272px.
+   */
+  const navItem = (tool: { id: ToolSection; label: string; icon: typeof Sparkles; group: string }, dividersBefore?: Set<string>) => {
     const Icon = tool.icon;
+    const active = activeTool === tool.id;
+    const ai = ASSISTANT_SECTIONS.has(tool.id);
     return (
-      <button
-        key={tool.id}
-        type="button"
-        title={tool.label}
-        aria-label={tool.label}
-        aria-pressed={activeTool === tool.id}
-        onClick={() => openTool(tool.id)}
-        className={`flex min-h-9 shrink-0 items-center gap-2 rounded px-2.5 text-[12px] transition-colors ${activeTool === tool.id ? "bg-subtle text-ink" : "text-secondary hover:bg-subtle hover:text-ink"}`}
-      >
-        <Icon size={13} strokeWidth={1.8} className="shrink-0" />
-        <span className="hidden! whitespace-nowrap leading-none 2xl:inline!">{tool.label}</span>
-      </button>
+      <span key={tool.id} className="flex shrink-0 items-center">
+        {dividersBefore?.has(tool.id) && (
+          <span aria-hidden className={`mx-1 h-4 w-px shrink-0 ${ai ? "bg-ink/40" : "bg-line"}`} />
+        )}
+        <button
+          type="button"
+          title={tool.label}
+          aria-label={tool.label}
+          aria-pressed={active}
+          onClick={() => openTool(tool.id)}
+          className={`flex min-h-9 shrink-0 items-center gap-2 rounded px-2.5 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-100 ease-out active:scale-[0.97] ${
+            active
+              ? "bg-subtle text-ink shadow-[inset_0_-2px_0_0_var(--color-ink)]"
+              : ai
+                ? "text-accent/80 hover:bg-subtle hover:text-accent"
+                : "text-secondary hover:bg-subtle hover:text-ink"
+          }`}
+        >
+          <Icon size={13} strokeWidth={1.8} className="shrink-0" />
+          <span className="hidden! whitespace-nowrap leading-none 2xl:inline!">{tool.label}</span>
+        </button>
+      </span>
     );
   };
+
+  const navTools: Array<{ id: ToolSection; label: string; icon: typeof Sparkles; group: string }> = [
+    ...TOOLS.map((tool) => ({ ...tool, group: "tools" })),
+    ...ASSISTANT_TOOLS.map((tool) => ({ ...tool, group: "ai" })),
+  ];
+  const NAV_DIVIDERS = new Set<string>([...TOOL_DIVIDERS_BEFORE, ...ASSISTANT_TOOLS.map((t) => t.id)]);
 
   return (
     <>
@@ -2719,22 +3174,28 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           <header className="shrink-0 border-b border-line bg-surface">
             <div className="flex min-h-12 flex-wrap items-center gap-2.5 px-3 py-1.5">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="flex shrink-0 items-end gap-[2px]" aria-hidden>
-                  {[7, 14, 9, 17, 8].map((height, i) => (
-                    <span key={i} className="w-[2px] bg-ink" style={{ height }} />
-                  ))}
-                </span>
-                <h1 className="min-w-0 truncate text-[13px] font-bold tracking-[-0.04em]">Cue video editor</h1>
-                <span className="hidden h-4 w-px bg-line md:block" />
+                <Link
+                  href="/"
+                  aria-label="Cue home"
+                  className="focus-ring flex shrink-0 items-center gap-2 rounded-[2px] px-1 py-0.5 hover:bg-subtle"
+                >
+                  <span className="flex shrink-0 items-end gap-[2px]" aria-hidden>
+                    {[7, 14, 9, 17, 8].map((height, i) => (
+                      <span key={i} className="w-[2px] bg-ink" style={{ height }} />
+                    ))}
+                  </span>
+                  <span className="hidden text-[13px] font-bold tracking-[-0.04em] sm:block">Cue</span>
+                </Link>
+                <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
                 <input
                   value={core.projectName}
                   onChange={(e) => act({ type: "setProjectName", value: e.target.value })}
                   aria-label="Project name"
-                  className="hidden! w-[88px] min-w-0 rounded px-1 py-0.5 text-[11px] font-medium text-secondary outline-none hover:bg-subtle hover:text-ink focus:bg-subtle focus:text-ink sm:block! sm:w-[150px]"
+                  className="w-[110px] min-w-0 rounded px-1 py-0.5 text-[12px] font-semibold text-ink outline-none hover:bg-subtle focus:bg-subtle sm:w-[170px]"
                 />
               </div>
   
-              <div className="hidden! items-center gap-0.5 border-l border-line pl-2 md:flex!">
+              <div className="flex items-center gap-0.5 border-l border-line pl-2">
                 <IconButton icon={<Undo2 size={14} />} label="Undo (⌘Z)" onClick={() => act({ type: "undo" })} disabled={state.past.length === 0} className="" />
                 <IconButton icon={<Redo2 size={14} />} label="Redo (⌘⇧Z)" onClick={() => act({ type: "redo" })} disabled={state.future.length === 0} className="" />
               </div>
@@ -2756,23 +3217,23 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
                   openTool("assistant");
                   void sendChat(value);
                 }}
-                className="hidden! min-w-[140px] max-w-[420px] flex-1 items-center gap-1.5 rounded border border-line bg-panel px-2 focus-within:border-ink sm:flex!"
+                className="hidden! min-w-[160px] max-w-[460px] flex-1 items-center gap-2 rounded-full bg-[#161616] px-3 py-1.5 shadow-none transition-colors focus-within:bg-[#1f1f1f] sm:flex!"
                 role="search"
                 aria-label="Ask Cue assistant"
               >
-                <Sparkles size={12} className="shrink-0 text-secondary" />
+                <Sparkles size={13} className="shrink-0 text-neutral-400" />
                 <input
                   value={ask}
                   onChange={(event) => setAsk(event.target.value)}
-                  placeholder="Ask Cue to edit… (e.g. make a hype short)"
+                  placeholder="Ask Cue to edit..."
                   aria-label="Ask Cue assistant"
-                  className="min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:text-secondary/80"
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-neutral-500"
                 />
                 <button
                   type="submit"
                   disabled={!ask.trim() || chatBusy}
                   aria-label="Send prompt"
-                  className="shrink-0 text-secondary hover:text-ink disabled:opacity-30"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-90 disabled:bg-neutral-700 disabled:text-neutral-400 disabled:opacity-100"
                 >
                   <CornerDownLeft size={12} />
                 </button>
@@ -2822,8 +3283,14 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
                   onClick={() => patchPanels({ libraryOpen: !libraryOpen })}
                   className="hidden! sm:inline-flex!"
                 />
+                <IconButton
+                  icon={<PanelRight size={14} />}
+                  label={propsOpen ? "Hide properties panel" : "Show properties panel"}
+                  onClick={() => patchPanels({ propsOpen: !propsOpen })}
+                  className="hidden! sm:inline-flex!"
+                />
                 <IconButton icon={<Upload size={14} />} label="Import media" onClick={() => openPicker("all")} className="" />
-                <IconButton icon={<Settings2 size={14} />} label="Editor settings" onClick={() => setSettingsOpen(true)} className="hidden! sm:inline-flex!" />
+                <IconButton icon={<Settings2 size={14} />} label="Editor settings" onClick={() => setSettingsOpen(true)} className="" />
                 <button
                   type="button"
                   onClick={() => void exportFile()}
@@ -2835,14 +3302,12 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
                 </button>
               </div>
             </div>
-            <div
-              className="hidden min-h-11 shrink-0 flex-wrap items-center gap-0.5 border-t border-line bg-surface px-2 py-1 md:flex"
-              role="toolbar"
-              aria-label="Editor tools"
-              aria-orientation="horizontal"
+            <nav
+              className="editor-scroll flex min-h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-t border-line bg-surface px-2 py-1"
+              aria-label="Editor"
             >
-              {TOOLS.map(topTool)}
-            </div>
+              {navTools.map((tool) => navItem(tool, NAV_DIVIDERS))}
+            </nav>
           </header>
 
       {(boot || job) && (
@@ -2904,21 +3369,37 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
           </nav>
           <div className="min-h-0 flex-1 overflow-hidden">
             {mobileTab === "media" ? (
-              <div className="flex h-full">
-                <div className="editor-scroll w-12 shrink-0 overflow-y-auto border-r border-line bg-panel">
-                  {TOOLS.map((tool) => {
+              <div className="flex min-h-0 flex-1 flex-col">
+                {/* A labelled, scrollable row: the icon-only rail left Music,
+                    Effects and Transitions indetectable on a phone. */}
+                <div
+                  className="editor-scroll flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-panel px-1"
+                  role="toolbar"
+                  aria-label="Editor tools"
+                  aria-orientation="horizontal"
+                >
+                  {navTools.map((tool) => {
                     const Icon = tool.icon;
+                    const ai = ASSISTANT_SECTIONS.has(tool.id);
                     return (
                       <button
                         key={tool.id}
                         type="button"
                         title={tool.label}
                         aria-label={tool.label}
-                        onClick={() => setActiveTool(tool.id)}
-                        className="rail-btn !h-12 !w-12"
+                        aria-pressed={activeTool === tool.id}
+                        onClick={() => openTool(tool.id)}
+                        className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[2px] px-2 text-[10px] font-medium transition-colors ${
+                          activeTool === tool.id
+                            ? "bg-ink text-onactive"
+                            : ai
+                              ? "text-accent hover:bg-subtle"
+                              : "text-secondary hover:bg-subtle hover:text-ink"
+                        }`}
                         data-active={activeTool === tool.id}
                       >
-                        <Icon size={16} />
+                        <Icon size={14} strokeWidth={1.8} className="shrink-0" />
+                        {tool.label}
                       </button>
                     );
                   })}
@@ -2930,20 +3411,26 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
             ) : mobileTab === "properties" ? (
               <div className="h-full min-h-0">{properties}</div>
             ) : (
-              <ChatPanel
+              <AssistantPanel
+                surface={assistantSurfaceOf(activeTool)}
+                core={core}
                 messages={messages}
                 busy={chatBusy}
                 mode={assistantMode}
                 provider={assistantProvider}
-                choices={choices}
-                selectedId={core.selectedId}
-                timelineOpen
-                canUndo={state.past.length > 0}
+                keyConfigured={providerStatus?.configured ?? false}
+                studio={referenceStudio}
+                clips={clipImporter}
+                clipVisionKey={clipVisionKey}
+                onClipVisionKey={setClipVisionKey}
+                aiConfigured={assistantMode === "ai"}
                 onSend={sendChat}
-                inputRef={chatInputRef}
-                onSelect={(id) => act({ type: "select", id })}
-                onToggleTimeline={() => setMobileTab("timeline")}
                 onUndo={() => act({ type: "undo" })}
+                onBuild={buildBriefCut}
+                onBuildFromScript={buildBriefFromScript}
+                briefBusy={briefBusy}
+                briefError={briefError}
+                inputRef={chatInputRef}
               />
             )}
           </div>
@@ -3360,22 +3847,12 @@ export default function VideoEditor({ initialTool = "media" }: { initialTool?: T
                     />
                   </label>
                 </div>
-                <NumberSetting
-                  label="Minimum zoom"
-                  value={prefs.zoom.min}
-                  min={4}
-                  max={64}
-                  suffix="px/s"
-                  onChange={(min) => patchPrefs({ zoom: { ...prefs.zoom, min: Math.min(min, prefs.zoom.max) } })}
-                />
-                <NumberSetting
-                  label="Maximum zoom"
-                  value={prefs.zoom.max}
-                  min={64}
-                  max={640}
-                  suffix="px/s"
-                  onChange={(max) => patchPrefs({ zoom: { ...prefs.zoom, max: Math.max(max, prefs.zoom.min) } })}
-                />
+                <p className="text-[10px] leading-relaxed text-secondary">
+                  Timeline zoom is relative to the length of the edit: 1× shows the whole
+                  project across the panel, and the slider, <span className="font-mono">+</span>/
+                  <span className="font-mono">−</span>, <span className="font-mono">0</span> to fit and
+                  scroll-zoom all scale from there.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3 border border-line bg-panel p-3">

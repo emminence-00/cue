@@ -1,8 +1,19 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { CornerDownLeft, Loader2, Send, Sparkles } from "lucide-react";
+import { CornerDownLeft, KeyRound, Loader2, Send, Sparkles, WandSparkles } from "lucide-react";
 import type { ChatMessage } from "@/lib/assistant/types";
+
+/** One-tap auto edits, offered when the chat is empty. All run locally. */
+const AUTO_IDEAS: { label: string }[] = [
+  { label: "Remove the silence" },
+  { label: "Cut on the beat" },
+  { label: "Split scenes" },
+  { label: "Count from 1 to 10 with a pop" },
+  { label: "Make a 30 second highlight" },
+  { label: "Duck the music" },
+];
 
 export interface ChatChoice {
   id: string;
@@ -16,12 +27,11 @@ interface ChatPanelProps {
   busy: boolean;
   mode: "ai" | "local" | "checking";
   provider?: string | null;
-  choices: ChatChoice[];
-  selectedId: string | null;
+  /** True when a server-side key exists, so "Add AI key" is only offered when there is none. */
+  keyConfigured?: boolean;
   timelineOpen: boolean;
   canUndo: boolean;
   onSend: (text: string) => void;
-  onSelect: (id: string) => void;
   onToggleTimeline: () => void;
   onUndo: () => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -32,10 +42,8 @@ export default function ChatPanel({
   busy,
   mode,
   provider,
-  choices,
-  selectedId,
+  keyConfigured = false,
   onSend,
-  onSelect,
   inputRef,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
@@ -66,6 +74,21 @@ export default function ChatPanel({
               : "langgraph · local"}
         </span>
       </div>
+      {mode === "local" && (
+        <p className="flex shrink-0 items-center gap-1.5 border-b border-line bg-surface px-3 py-1.5 text-[10px] leading-relaxed text-secondary">
+          <KeyRound size={11} className="shrink-0" />
+          <span className="min-w-0 flex-1">
+            {keyConfigured
+              ? "Local planner answered this one — the model was slow or unusable. It covers cuts, captions, effects and grades."
+              : "Local planner is editing — it covers cuts, captions, effects and grades."}
+          </span>
+          {!keyConfigured && (
+            <Link href="/settings" className="focus-ring shrink-0 text-accent hover:underline">
+              Add AI key
+            </Link>
+          )}
+        </p>
+      )}
 
       <div className="editor-scroll min-h-0 flex-1 overflow-y-auto px-3 py-4">
         {messages.length === 0 && (
@@ -73,13 +96,26 @@ export default function ChatPanel({
             <span className="mb-3 flex h-10 w-10 items-center justify-center border border-line bg-surface text-secondary">
               <Sparkles size={17} />
             </span>
-            <p className="text-[13px] font-semibold">Describe a style. Watch it cut.</p>
+            <p className="text-[13px] font-semibold">Describe the edit. Watch it cut.</p>
             <p className="mt-1.5 max-w-[250px] text-[11px] leading-relaxed text-secondary">
-              Say “create a beluga discord edit” — Cue decodes the cuts, captions and grade onto
-              your clips. Your files never leave this device.
+              The auto edits run on your real media in this browser — no key needed. Your files never
+              leave this device.
             </p>
-            <p className="mt-2 max-w-[250px] font-mono text-[9px] leading-relaxed text-secondary/70">
-              try: “green screen clip 1” · “add a dissolve” · “animate the title” · “split at the playhead”
+            <div className="mt-3 grid max-w-[280px] grid-cols-1 gap-1.5">
+              {AUTO_IDEAS.map((idea) => (
+                <button
+                  key={idea.label}
+                  type="button"
+                  className="chip !justify-start !text-[10px]"
+                  onClick={() => submit(idea.label)}
+                  disabled={busy}
+                >
+                  <WandSparkles size={11} className="shrink-0" /> {idea.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2.5 max-w-[250px] font-mono text-[9px] leading-relaxed text-secondary/70">
+              also: “green screen clip 1” · “add a dissolve” · “animate the title”
             </p>
           </div>
         )}
@@ -158,27 +194,8 @@ export default function ChatPanel({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-line p-2.5">
-        {choices.length > 0 && (
-          <div className="mb-2 flex items-center gap-2">
-            <span className="shrink-0 font-mono text-[9px] text-secondary">TARGET</span>
-            <select
-              value={selectedId ?? ""}
-              onChange={(e) => onSelect(e.target.value)}
-              className="field !text-[10px]"
-              aria-label="Choose a clip to edit"
-            >
-              <option value="">No clip selected</option>
-              {choices.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.index}. {c.name} · {c.duration.toFixed(1)}s
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className="border border-line bg-surface p-1.5 focus-within:border-ink">
+      <div className="shrink-0 border-t border-line p-3">
+        <div className="rounded-xl bg-[#1a1a1a] p-2 transition-colors focus-within:bg-[#202020]">
           <textarea
             ref={inputRef}
             value={input}
@@ -192,20 +209,20 @@ export default function ChatPanel({
             rows={2}
             placeholder="Describe a style or ask for an edit…"
             aria-label="Message Cue assistant"
-            className="w-full resize-none bg-transparent px-1 py-0.5 text-[11px] leading-relaxed outline-none placeholder:text-secondary/70"
+            className="w-full resize-none border-0 bg-transparent px-1 py-1 text-[12px] leading-relaxed text-ink shadow-none outline-none ring-0 placeholder:text-neutral-500 focus:outline-none focus:ring-0"
           />
-          <div className="flex items-center justify-between px-1">
-            <span className="flex items-center gap-1 font-mono text-[9px] text-secondary">
+          <div className="flex items-center justify-between px-1 pt-1">
+            <span className="flex items-center gap-1 font-mono text-[9px] text-neutral-500">
               <CornerDownLeft size={10} /> to send
             </span>
             <button
               type="button"
               onClick={() => submit(input)}
               disabled={!input.trim() || busy}
-              className="icon-btn bg-ink !text-onactive hover:!bg-secondary disabled:!opacity-30"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-90 disabled:bg-neutral-700 disabled:text-neutral-400"
               aria-label="Send message"
             >
-              <Send size={11} />
+              <Send size={12} />
             </button>
           </div>
         </div>

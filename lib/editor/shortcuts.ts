@@ -140,6 +140,10 @@ export function comboFromEvent(e: KeyboardEvent): string {
   if (key === " ") key = "Space";
   if (key === "+" || key === "=") key = "+";
   if (key === "-") key = "-";
+  // Apple keyboards label the key above Return "Delete", but every browser
+  // reports that physical key as "Backspace" (forward delete is "Delete").
+  // Normalising it here keeps one binding that works on both layouts.
+  if (key === "Backspace") key = "Delete";
   if (key.length === 1) key = key.toUpperCase();
   if (key === "Meta" || key === "Control" || key === "Alt" || key === "Shift") return "";
   // "+" and "?" require Shift on most layouts; treat the shifted key as the bare key.

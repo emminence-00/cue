@@ -2,6 +2,7 @@ import type { TimelineItem } from "@/lib/quick";
 import type { AudioLayer, EditorElement, Keyframe, Track, Transition } from "./types";
 import { filterCss } from "./presets";
 import { effectsFilter, evaluateKeyframes } from "./effects";
+import { elementCounterText } from "./counter";
 import { resolveSourceTime } from "./interactions";
 import { applyCutout, isCutoutActive, normaliseCutout, type CutoutSettings } from "./cutout";
 import { applyColorGrade, isGradeActive, type ColorGrade } from "./color";
@@ -81,7 +82,7 @@ export function transitionEnvelope(
 ): number {
   let alpha = 1;
   for (const transition of transitions) {
-    if (transition.type === "cut" || transition.duration <= 0) continue;
+    if (transition.enabled === false || transition.type === "cut" || transition.duration <= 0) continue;
     if (transition.toId === segmentId) {
       const into = (timelineTime - start) / transition.duration;
       if (into >= 0 && into < 1) alpha = Math.min(alpha, clamp01(into));
@@ -479,7 +480,10 @@ export function drawElement(
     ctx.textAlign = el.align ?? "center";
     ctx.textBaseline = "middle";
     const maxWidth = w * 0.82;
-    const lines = wrapLines(ctx, el.text ?? el.label, maxWidth);
+    // A counting element draws its keyframe digits here; every other element
+    // keeps its own text. Preview and export share this one path.
+    const content = elementCounterText(el, timelineTime, frames);
+    const lines = wrapLines(ctx, content, maxWidth);
     const lineHeight = size * 1.22;
     const blockHeight = lines.length * lineHeight;
     const startY = -blockHeight / 2 + lineHeight / 2;
@@ -537,7 +541,8 @@ export function audioLayerGain(
 
 /**
  * Mute/solo on the audio track headers (A1, A2, …) affects both preview and
- * export. Older layers without a trackId fall back to their lane label.
+ * export. Hidden lanes are removed before this runs, so they are already
+ * silent. Older layers without a trackId fall back to their lane label.
  */
 export function audioTrackGain(layer: AudioLayer, tracks: Track[] = []): number {
   const track =
@@ -545,7 +550,6 @@ export function audioTrackGain(layer: AudioLayer, tracks: Track[] = []): number 
     tracks.find((t) => t.kind === "audio" && t.label === `A${layer.lane}`) ??
     tracks.find((t) => t.kind === "audio");
   if (!track) return 1;
-  // Hide only affects the timeline view; mute/solo affect the actual audio.
   if (track.muted) return 0;
   const anySolo = tracks.some((t) => t.kind === "audio" && t.solo);
   return !anySolo || track.solo ? 1 : 0;

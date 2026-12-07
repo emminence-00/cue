@@ -54,8 +54,6 @@ export interface EditorPrefs {
     showGuides: boolean;
   };
   zoom: {
-    min: number;
-    max: number;
     autoRuler: boolean;
   };
   panels: {
@@ -97,7 +95,7 @@ export interface EditorPrefs {
 export function defaultPrefs(): EditorPrefs {
   return {
     snapping: { enabled: true, thresholdPx: 8, showGuides: true },
-    zoom: { min: 12, max: 320, autoRuler: true },
+    zoom: { autoRuler: true },
     panels: {
       libraryOpen: true,
       propsOpen: true,

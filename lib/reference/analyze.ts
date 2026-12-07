@@ -1,12 +1,14 @@
 import { drawCover, type QAspect } from "@/lib/quick";
 import type { FilterPreset } from "@/lib/editor/presets";
-import type { ReferenceMeta, StyleProfile, StyleShot, TransitionKind } from "./types";
+import type { ReferenceMeta, StyleProfile, StyleShot, TransitionKind, VisualSignals } from "./types";
 
 const SIZE = 64;
 const SHEET_COLS = 4;
 const SHEET_ROWS = 3;
 const MAX_SECONDS = 45;
 const MAX_SAMPLES = 72;
+const GRID_COLS = 8;
+const GRID_ROWS = 5;
 
 interface FrameStat {
   time: number;
@@ -17,6 +19,12 @@ interface FrameStat {
   bottomEdge: number;
   diff: number;
   rgb: [number, number, number];
+  grain: number;
+  vignette: number;
+  chroma: number;
+  scanline: number;
+  letterbox: number;
+  edgeGrid: number[];
 }
 
 const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), max);
@@ -90,6 +98,17 @@ function frameStat(data: Uint8ClampedArray, previous: Uint8ClampedArray | null, 
   let diff = 0;
   let diffCount = 0;
 
+  let cornerLum = 0;
+  let cornerCount = 0;
+  let centreLum = 0;
+  let centreCount = 0;
+  let grainSum = 0;
+  let grainCount = 0;
+  let chromaSum = 0;
+  let chromaCount = 0;
+  const rowLum = new Float32Array(SIZE);
+  const grid = new Float32Array(GRID_COLS * GRID_ROWS);
+
   for (let y = 0; y < SIZE; y += 1) {
     for (let x = 0; x < SIZE; x += 1) {
       const i = (y * SIZE + x) * 4;
@@ -104,13 +123,40 @@ function frameStat(data: Uint8ClampedArray, previous: Uint8ClampedArray | null, 
       sumR += r;
       sumG += g;
       sumB += b;
+      rowLum[y] += lum;
+
+      const corner = (x < SIZE * 0.14 || x >= SIZE * 0.86) && (y < SIZE * 0.14 || y >= SIZE * 0.86);
+      if (corner) {
+        cornerLum += lum;
+        cornerCount += 1;
+      }
+      if (x >= SIZE * 0.35 && x < SIZE * 0.65 && y >= SIZE * 0.35 && y < SIZE * 0.65) {
+        centreLum += lum;
+        centreCount += 1;
+      }
 
       if (x < SIZE - 1) {
         const j = i + 4;
         const nextLum = (0.2126 * data[j] + 0.7152 * data[j + 1] + 0.0722 * data[j + 2]) / 255;
         const gradient = Math.abs(lum - nextLum);
         edge += gradient;
+        const gx = Math.min(GRID_COLS - 1, Math.floor((x / SIZE) * GRID_COLS));
+        const gy = Math.min(GRID_ROWS - 1, Math.floor((y / SIZE) * GRID_ROWS));
+        grid[gy * GRID_COLS + gx] += gradient;
         if (y >= Math.floor(SIZE * 0.62)) bottomEdge += gradient;
+
+        if (x > 0) {
+          const prevLum = (0.2126 * data[i - 4] + 0.7152 * data[i - 3] + 0.0722 * data[i - 2]) / 255;
+          grainSum += Math.abs(prevLum - 2 * lum + nextLum);
+          grainCount += 1;
+        }
+        if (gradient > 0.05) {
+          const dr = Math.abs(data[j] - r) / 255;
+          const dg = Math.abs(data[j + 1] - g) / 255;
+          const db = Math.abs(data[j + 2] - b) / 255;
+          chromaSum += Math.max(0, (dr + db) / 2 - dg);
+          chromaCount += 1;
+        }
       }
 
       if (previous && (x + y) % 4 === 0) {
@@ -121,6 +167,22 @@ function frameStat(data: Uint8ClampedArray, previous: Uint8ClampedArray | null, 
   }
 
   const mean = sumL / pixels;
+  const cellPixels = Math.max(1, (SIZE / GRID_COLS) * (SIZE / GRID_ROWS));
+  const edgeGrid = Array.from(grid, (value) => Number(clamp(value / cellPixels, 0, 1).toFixed(4)));
+
+  let scanlineSum = 0;
+  for (let y = 1; y < SIZE - 1; y += 1) {
+    const above = rowLum[y - 1] / SIZE;
+    const current = rowLum[y] / SIZE;
+    const below = rowLum[y + 1] / SIZE;
+    scanlineSum += Math.abs(current - (above + below) / 2);
+  }
+
+  let top = 0;
+  while (top < SIZE / 2 && rowLum[top] / SIZE < 0.03) top += 1;
+  let bottom = 0;
+  while (bottom < SIZE / 2 && rowLum[SIZE - 1 - bottom] / SIZE < 0.03) bottom += 1;
+
   return {
     time,
     lum: mean,
@@ -130,6 +192,12 @@ function frameStat(data: Uint8ClampedArray, previous: Uint8ClampedArray | null, 
     bottomEdge: bottomEdge / (Math.floor(SIZE * 0.38) * (SIZE - 1)),
     diff: diffCount ? diff / diffCount : 0,
     rgb: [sumR / pixels, sumG / pixels, sumB / pixels],
+    grain: clamp((grainSum / Math.max(1, grainCount)) * 12, 0, 1),
+    vignette: clamp(((centreLum / Math.max(1, centreCount)) - (cornerLum / Math.max(1, cornerCount))) * 3, 0, 1),
+    chroma: clamp((chromaSum / Math.max(1, chromaCount)) * 6, 0, 1),
+    scanline: clamp((scanlineSum / Math.max(1, SIZE - 2)) * 10, 0, 1),
+    letterbox: clamp((top + bottom) / SIZE, 0, 1),
+    edgeGrid,
   };
 }
 
@@ -208,6 +276,8 @@ function shotsOf(stats: FrameStat[], duration: number): { shots: StyleShot[]; cu
 export async function analyzeReferenceVideo(input: {
   src: string;
   meta?: Partial<ReferenceMeta>;
+  /** Analysis window in seconds. Defaults to 45; replay passes the real duration. */
+  maxSeconds?: number;
   onProgress?: (percent: number, label: string) => void;
 }): Promise<StyleProfile> {
   const { src, meta, onProgress } = input;
@@ -216,14 +286,18 @@ export async function analyzeReferenceVideo(input: {
   video.muted = true;
   video.playsInline = true;
   video.preload = "auto";
-  video.crossOrigin = "anonymous";
+  // Blob URLs are same-origin; crossOrigin is only needed for remote media and
+  // can make some browsers reject a local file.
+  if (/^https?:/i.test(src)) video.crossOrigin = "anonymous";
   video.src = src;
 
   try {
     onProgress?.(4, "Loading reference video");
     await waitForMetadata(video);
 
-    const duration = Number.isFinite(video.duration) ? clamp(video.duration, 0.2, MAX_SECONDS) : 0;
+    const duration = Number.isFinite(video.duration)
+      ? clamp(video.duration, 0.2, input.maxSeconds ?? MAX_SECONDS)
+      : 0;
     if (duration <= 0) throw new Error("This video has no readable duration.");
 
     const sampleCount = clamp(Math.round(duration * 4), 20, MAX_SAMPLES);
@@ -244,6 +318,16 @@ export async function analyzeReferenceVideo(input: {
     const tileCtx = tile.getContext("2d");
 
     const stats: FrameStat[] = [];
+    const signals: VisualSignals = {
+      times: [],
+      lum: [],
+      grain: [],
+      vignette: [],
+      chroma: [],
+      scanline: [],
+      letterbox: [],
+      edgeGrid: [],
+    };
     const snapshots: { time: number; image: HTMLCanvasElement }[] = [];
     const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
     let previous: Uint8ClampedArray | null = null;
@@ -254,7 +338,16 @@ export async function analyzeReferenceVideo(input: {
       ctx.clearRect(0, 0, SIZE, SIZE);
       drawCover(ctx, video, video.videoWidth, video.videoHeight, SIZE, SIZE);
       const pixels = ctx.getImageData(0, 0, SIZE, SIZE).data;
-      stats.push(frameStat(pixels, previous, time));
+      const stat = frameStat(pixels, previous, time);
+      stats.push(stat);
+      signals.times.push(Number(time.toFixed(4)));
+      signals.lum.push(Number(stat.lum.toFixed(4)));
+      signals.grain.push(Number(stat.grain.toFixed(4)));
+      signals.vignette.push(Number(stat.vignette.toFixed(4)));
+      signals.chroma.push(Number(stat.chroma.toFixed(4)));
+      signals.scanline.push(Number(stat.scanline.toFixed(4)));
+      signals.letterbox.push(Number(stat.letterbox.toFixed(4)));
+      signals.edgeGrid.push(stat.edgeGrid);
       previous = new Uint8ClampedArray(pixels);
 
       for (let p = 0; p < pixels.length; p += 4 * 37) {
@@ -338,6 +431,7 @@ export async function analyzeReferenceVideo(input: {
       zoomPulse: motion > 0.11,
       palette: paletteOf(buckets),
       contactSheet,
+      visualSignals: signals,
       metrics: {
         saturation: Number(avg.sat.toFixed(3)),
         contrast: Number(avg.contrast.toFixed(3)),

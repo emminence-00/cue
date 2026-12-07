@@ -2,7 +2,19 @@
 
 export type AssetKind = "video" | "image" | "sticker" | "audio";
 
-export type AssetSourceId = "openverse" | "commons" | "pexels" | "pixabay" | "giphy";
+/**
+ * "freesfx" is not a Find-panel provider: it is the CC0 sound-effect library
+ * behind the Effects shelf (lib/sfx/library.ts), which registers its own URLs
+ * in the download allowlist. Nothing in `providers.ts` queries it.
+ */
+export type AssetSourceId =
+  | "openverse"
+  | "commons"
+  | "pexels"
+  | "pixabay"
+  | "giphy"
+  | "google"
+  | "freesfx";
 
 export interface AssetResult {
   id: string;
@@ -86,6 +98,14 @@ export const ASSET_SOURCES: AssetSourceInfo[] = [
     env: "GIPHY_API_KEY",
     signup: "https://developers.giphy.com/",
     note: "Animated stickers and short GIF loops. Free API key.",
+  },
+  {
+    id: "google",
+    label: "Google Images",
+    kinds: ["image"],
+    env: "GOOGLE_API_KEY",
+    signup: "https://developers.google.com/custom-search/v1/introduction",
+    note: "Real Google image results through the official Custom Search API — needs an API key plus a Programmable Search Engine id (GOOGLE_CSE_ID). Results are license-filtered by default.",
   },
 ];
 

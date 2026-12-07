@@ -35,7 +35,7 @@ type Provider = {
   run: (count: number) => Promise<AssetResult[]>;
 };
 
-type SearchArgs = { query: string; kind: AssetKind; offset: number };
+type SearchArgs = { query: string; kind: AssetKind; offset: number; providers?: AssetSourceId[] };
 
 type Cached = { at: number; data: AssetSearchResponse };
 const cache = new Map<string, Cached>();
@@ -512,6 +512,89 @@ async function pixabay(query: string, kind: AssetKind, count: number): Promise<A
 }
 
 /* ------------------------------------------------------------------ */
+/* Google Images — official Custom Search JSON API (key + engine id).   */
+/* ------------------------------------------------------------------ */
+
+interface GoogleImageItem {
+  title?: string;
+  link?: string;
+  displayLink?: string;
+  mime?: string;
+  snippet?: string;
+  image?: {
+    contextLink?: string;
+    height?: number;
+    width?: number;
+    byteSize?: number;
+    thumbnailLink?: string;
+    thumbnailHeight?: number;
+    thumbnailWidth?: number;
+  };
+}
+
+/**
+ * Google's image index through the official API. No scraping, no ToS grey
+ * area: this is a documented, metered Google product.
+ *
+ * `rights` filters the index to licences that allow reuse
+ * (cc_publicdomain | cc_attribute | cc_sharealike | cc_noncommercial |
+ * cc_nonderived). It is on by default — Google image search without it
+ * returns copyrighted press photos, which is exactly what an editor must not
+ * import. Set GOOGLE_IMAGES_RIGHTS to empty to search the whole index, and
+ * set GOOGLE_IMAGES_LICENSE_NOTE to describe what you intend to do with it.
+ */
+export const GOOGLE_IMAGE_RIGHTS = "cc_publicdomain|cc_attribute|cc_sharealike|cc_noncommercial|cc_nonderived";
+
+async function googleImages(query: string, kind: AssetKind, count: number, offset = 0): Promise<AssetResult[]> {
+  if (kind !== "image") return [];
+  const key = env("GOOGLE_API_KEY");
+  const cx = env("GOOGLE_CSE_ID");
+  if (!key || !cx) return [];
+
+  const rights = env("GOOGLE_IMAGES_RIGHTS") || GOOGLE_IMAGE_RIGHTS;
+  const params = new URLSearchParams({
+    key,
+    cx,
+    q: query,
+    searchType: "image",
+    num: String(Math.min(10, Math.max(1, count))),
+    safe: "high",
+    ...(offset > 0 ? { start: String(offset + 1) } : {}),
+    ...(rights ? { rights } : {}),
+  });
+  const json = await fetchJson<{ items?: GoogleImageItem[] }>(
+    `https://www.googleapis.com/customsearch/v1?${params}`,
+  );
+
+  const results: AssetResult[] = [];
+  (json.items ?? []).forEach((item, index) => {
+    const url = item.link ?? "";
+    if (!url) return;
+    const width = Number(item.image?.width) || 0;
+    const height = Number(item.image?.height) || 0;
+    const clean: AssetResult = {
+      id: `google:${offset + index}:${(item.title ?? "image").slice(0, 40)}`,
+      kind: "image",
+      title: (item.title ?? "Google image").replace(/\s+/g, " ").slice(0, 120),
+      // Google's own thumbnail host: safe to render and small.
+      thumb: item.image?.thumbnailLink ?? null,
+      url,
+      mime: item.mime && /^image\//.test(item.mime) ? item.mime : guessMime(url, "image"),
+      width,
+      height,
+      credit: item.displayLink ?? "Google Images",
+      license: rights ? "CC / public domain (filtered)" : "Varies — check the source page",
+      page: item.image?.contextLink ?? url,
+      source: "google",
+      sourceLabel: "Google Images",
+      duration: null,
+    };
+    results.push(clean);
+  });
+  return results.slice(0, count);
+}
+
+/* ------------------------------------------------------------------ */
 /* Giphy — animated stickers and short MP4 loops (free key).            */
 /* ------------------------------------------------------------------ */
 
@@ -609,6 +692,9 @@ function providersFor(query: string, kind: AssetKind): Provider[] {
       providers.push({ id: "giphy", label: "Giphy", run: (n) => giphy(query, kind, n) });
     }
   }
+  if (kind === "image" && env("GOOGLE_API_KEY") && env("GOOGLE_CSE_ID")) {
+    providers.push({ id: "google", label: "Google Images", run: (n) => googleImages(query, kind, n) });
+  }
   return providers;
 }
 
@@ -638,13 +724,15 @@ export async function searchAssets({
   query,
   kind,
   offset,
+  providers: only,
 }: SearchArgs): Promise<AssetSearchResponse> {
-  const key = `${kind}:${query.toLowerCase()}:${offset}`;
+  const key = `${kind}:${query.toLowerCase()}:${offset}:${(only ?? []).join(",")}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
 
   const target = Math.min(offset + PAGE_SIZE, MAX_FETCH);
-  const providers = providersFor(query, kind);
+  const wanted = providersFor(query, kind).filter((provider) => !only || only.includes(provider.id as AssetSourceId));
+  const providers = wanted.length > 0 ? wanted : providersFor(query, kind);
   const share = Math.max(PAGE_SIZE, Math.ceil(target / Math.max(1, providers.length)));
   const settled = await Promise.allSettled(
     providers.map((provider) => provider.run(Math.min(share, 50))),

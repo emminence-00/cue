@@ -7,3 +7,10 @@ out
 .taste-skill/
 *.tsbuildinfo
 .DS_Store
+
+# promo intermediates
+promo/work/
+
+# agent tooling scratch
+.playwright-mcp/
+.probe/

@@ -12,6 +12,21 @@ export interface QClip {
   thumb?: string;
   /** Real waveform peaks (0..1), decoded from the file when it is imported. */
   peaks?: number[];
+  /**
+   * Short plain-language description of the clip's contents, written by the
+   * user's own provider key from the AI Media panel (or edited by hand). It is
+   * metadata, not media: it persists in storage, project files and the
+   * assistant's media inventory so the planner can reason about what a clip
+   * actually shows. Never set automatically.
+   */
+  description?: string;
+  /**
+   * Plain-language shot sheet written by the link importer: the clip's own
+   * shot boundaries, the cut points, and (with a vision key) what each sampled
+   * frame shows. The assistant reads it to cut where the original editor cut
+   * and to avoid splitting a shot mid-action. Metadata, like `description`.
+   */
+  shotSheet?: string;
 }
 
 /** Optional per-clip adjustments. Defaults keep the original cut untouched. */

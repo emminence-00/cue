@@ -2,7 +2,13 @@
 
 import { useRef, useState } from "react";
 import type { EditorCore } from "@/lib/editor/types";
-import { applyStyle, decodeStyle, decodedFromRecipe, sanitizeRecipe, type DecodedStyle } from "@/lib/style";
+import { analyzeReplay } from "@/lib/replay/analyze";
+import {
+  DEFAULT_REPLAY_OPTIONS,
+  type ReplayOptions,
+  type ReplayRecipe,
+} from "@/lib/replay/types";
+import { applyStyle, type DecodedStyle } from "@/lib/style";
 import { analyzeReferenceVideo } from "./analyze";
 import { buildRebuild } from "./rebuild";
 import { applyQuickEdit, type QuickEdit } from "./quickEdits";
@@ -28,16 +34,25 @@ export function useReferenceStudio({
   core,
   aiConfigured,
   onApply,
+  onReplay,
   onNotice,
 }: {
   core: EditorCore;
   aiConfigured: boolean;
   onApply: (core: EditorCore, label: string) => void;
+  /**
+   * Imports the reference file and rebuilds the timeline in one undo step.
+   * Implemented by VideoEditor so the reducer stays the only mutation path.
+   */
+  onReplay: (file: File, recipe: ReplayRecipe, options: ReplayOptions) => void;
   onNotice: (message: string) => void;
 }) {
   const [url, setUrl] = useState("");
   const [meta, setMeta] = useState<ReferenceMeta | null>(null);
   const [profile, setProfile] = useState<StyleProfile | null>(null);
+  const [replay, setReplay] = useState<ReplayRecipe | null>(null);
+  const [replayOptions, setReplayOptions] = useState<ReplayOptions>(DEFAULT_REPLAY_OPTIONS);
+  const referenceFileRef = useRef<File | null>(null);
   const [interpretation, setInterpretation] = useState<StyleInterpretation | null>(null);
   const [options, setOptions] = useState<RebuildOptions>(DEFAULT_OPTIONS);
   const [busy, setBusy] = useState(false);
@@ -47,60 +62,14 @@ export function useReferenceStudio({
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const [stylePrompt, setStylePrompt] = useState("");
   const [decodedStyle, setDecodedStyle] = useState<DecodedStyle | null>(null);
-  const [styleBusy, setStyleBusy] = useState(false);
   const [styleError, setStyleError] = useState("");
 
-  /** Language → style recipe. Local catalog first, optional model for anything else. */
-  async function decodePrompt(override?: string) {
-    const text = (override ?? stylePrompt).trim();
-    if (!text) {
-      setStyleError("Describe a style or paste a YouTube link — for example “create a beluga discord edit”.");
-      return;
-    }
-    setStyleBusy(true);
-    setStyleError("");
-    setDecodedStyle(null);
-    try {
-      // A link in the prompt means "copy that video's edit", not a style name.
-      const linkMatch = text.match(/https?:\/\/[^\s)]+/i);
-      if (linkMatch) {
-        const result = await copyFromLink(linkMatch[0]);
-        onNotice(result);
-        return;
-      }
-
-      const local = decodeStyle(text);
-      if (local) {
-        setDecodedStyle(local);
-        onNotice(`Decoded ${local.recipe.name}`);
-        return;
-      }
-      if (aiConfigured) {
-        const res = await fetch("/api/style/decode", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ prompt: text }),
-        });
-        const data = (await res.json()) as { recipe?: unknown; error?: string };
-        if (!res.ok) throw new Error(data.error || "That style could not be decoded.");
-        const recipe = sanitizeRecipe(data.recipe);
-        if (!recipe) throw new Error("The decoded style was incomplete.");
-        setDecodedStyle(decodedFromRecipe(recipe, [], null));
-        onNotice(`Decoded ${recipe.name}`);
-        return;
-      }
-      setStyleError(
-        "I couldn't decode that as a style name. Paste a YouTube/TikTok/Instagram link to copy its edit, or try “beluga”, “hype short”, “cinematic vlog”, “true crime”, “lofi loop”. With an AI provider key, I can also decode any described style.",
-      );
-    } catch (err) {
-      setStyleError(err instanceof Error ? err.message : "Could not decode that style.");
-    } finally {
-      setStyleBusy(false);
-    }
-  }
-
+  /**
+   * Style decode lives in the assistant's chat (local catalog, then the model),
+   * so this hook only holds the result: the Style mode shows the recipe the
+   * chat applied and can re-apply it to new footage.
+   */
   function applyDecodedStyle() {
     if (!decodedStyle) return;
     if (core.clips.length === 0) {
@@ -271,6 +240,37 @@ export function useReferenceStudio({
     }
   }
 
+  /** One local pass feeds both the style readback and the exact-replay recipe. */
+  async function analyzeDroppedFile(file: File) {
+    referenceFileRef.current = file;
+    setBusy(true);
+    setError("");
+    setProfile(null);
+    setReplay(null);
+    setInterpretation(null);
+    setProgress(0);
+    setStage("Opening reference video");
+    try {
+      const decoded = await analyzeReplay({
+        file,
+        name: file.name.replace(/\.[^.]+$/, ""),
+        onProgress: (percent, label) => {
+          setProgress(percent);
+          setStage(label);
+        },
+      });
+      setProfile(decoded.profile);
+      setReplay(decoded.recipe);
+      onNotice("Reference decoded — style rebuild and exact replay are ready");
+      void interpret(decoded.profile);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not decode that video.");
+    } finally {
+      setBusy(false);
+      setStage("");
+    }
+  }
+
   function pickFile(file: File | undefined) {
     if (!file) return;
     if (!file.type.startsWith("video/")) {
@@ -291,7 +291,17 @@ export function useReferenceStudio({
       height: null,
       note: null,
     });
-    void analyze(URL.createObjectURL(file), { title: file.name.replace(/\.[^.]+$/, "") }, true);
+    void analyzeDroppedFile(file);
+  }
+
+  function replayNow() {
+    const file = referenceFileRef.current;
+    if (!file || !replay) {
+      setError("Drop a reference video first.");
+      return;
+    }
+    setError("");
+    onReplay(file, replay, replayOptions);
   }
 
   function rebuild() {
@@ -322,10 +332,11 @@ export function useReferenceStudio({
     setUrl("");
     setMeta(null);
     setProfile(null);
+    setReplay(null);
+    referenceFileRef.current = null;
     setInterpretation(null);
     setError("");
     setProgress(0);
-    setStylePrompt("");
     setDecodedStyle(null);
     setStyleError("");
   }
@@ -335,6 +346,10 @@ export function useReferenceStudio({
     setUrl,
     meta,
     profile,
+    replay,
+    replayOptions,
+    setReplayOptions,
+    replayNow,
     interpretation,
     options,
     setOptions,
@@ -352,13 +367,10 @@ export function useReferenceStudio({
     rebuild,
     quick,
     reset,
-    stylePrompt,
-    setStylePrompt,
     decodedStyle,
-    styleBusy,
+    setDecodedStyle,
     styleError,
     setStyleError,
-    decodePrompt,
     applyDecodedStyle,
   };
 }

@@ -93,6 +93,12 @@ export interface Transition {
   toId: string;
   type: TransitionType;
   duration: number;
+  /**
+   * Decoded transitions are recorded inactive so a replay keeps the source
+   * frames untouched. Missing means enabled, so hand-made transitions behave
+   * exactly as before.
+   */
+  enabled?: boolean;
   params: Record<string, number | string | boolean>;
 }
 
@@ -107,7 +113,8 @@ export type KeyframeProperty =
   | "contrast"
   | "saturation"
   | "blur"
-  | "effect.intensity";
+  | "effect.intensity"
+  | "counter";
 
 export const KEYFRAME_PROPERTIES: { id: KeyframeProperty; label: string; min: number; max: number; step: number }[] = [
   { id: "x", label: "Position X", min: -1, max: 1, step: 0.01 },
@@ -121,6 +128,31 @@ export const KEYFRAME_PROPERTIES: { id: KeyframeProperty; label: string; min: nu
   { id: "saturation", label: "Saturation", min: 0, max: 2, step: 0.01 },
   { id: "blur", label: "Blur", min: 0, max: 20, step: 0.1 },
   { id: "effect.intensity", label: "Effect intensity", min: 0, max: 1, step: 0.01 },
+  // A counter drives the digits of a text element, so it is a number like any
+  // other animated property — just formatted on screen.
+  { id: "counter", label: "Counter", min: -1000000, max: 1000000, step: 1 },
+];
+
+/** How an animated counter number is written on screen. */
+export interface CounterFormat {
+  /** Digits after the decimal point, 0–3 (default 0). */
+  decimals?: number;
+  /** Text in front of the number, e.g. "$". */
+  prefix?: string;
+  /** Text after the number, e.g. "%" or "x". */
+  suffix?: string;
+  /** Thousands separators for large counts (default on). */
+  grouping?: boolean;
+}
+
+/** Per-step flourish applied while a counter runs. */
+export type CounterEffect = "none" | "pop" | "slam" | "glow";
+
+export const COUNTER_EFFECTS: { id: CounterEffect; label: string; description: string }[] = [
+  { id: "pop", label: "Pop", description: "A small scale punch on every number" },
+  { id: "slam", label: "Slam", description: "Slam in and settle, big movement" },
+  { id: "glow", label: "Glow", description: "Brighten with a slight lift on every number" },
+  { id: "none", label: "None", description: "Just the number, no flourish" },
 ];
 
 export type Interpolation = "linear" | "easeIn" | "easeOut" | "easeInOut" | "bezier" | "hold";

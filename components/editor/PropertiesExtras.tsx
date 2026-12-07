@@ -20,20 +20,24 @@ import {
 import { fmtTime, type TimelineItem } from "@/lib/quick";
 import {
   BLEND_MODES,
+  COUNTER_EFFECTS,
   EFFECTS,
   INTERPOLATIONS,
   KEYFRAME_PROPERTIES,
   TRANSITIONS,
   type BlendMode,
+  type CounterEffect,
   type EffectType,
   type Interpolation,
   type KeyframeProperty as KProperty,
   type TransitionType,
 } from "@/lib/editor/effects";
+import { buildCounterKeyframes } from "@/lib/editor/counter";
 import type {
   ClipEffect,
   EditorAction,
   EditorCore,
+  EditorElement,
   Keyframe,
   SegmentFX,
   Transition,
@@ -150,6 +154,160 @@ export function EffectsSection({
           </div>
         </div>
       ))}
+    </Section>
+  );
+}
+
+/* ---------------------------------------------------------------- counters */
+
+/**
+ * Build an animated number on this element: one batch of real keyframes, so it
+ * is one undo step and shows up on the timeline like any other animation.
+ */
+export function CounterSection({
+  element,
+  keyframes,
+  playhead,
+  duration,
+  onAction,
+}: {
+  element: EditorElement;
+  keyframes: Keyframe[];
+  playhead: number;
+  /** Project length, so the default window stays inside the cut. */
+  duration: number;
+  onAction: (action: EditorAction) => void;
+}) {
+  const [from, setFrom] = useState(1);
+  const [to, setTo] = useState(10);
+  const [seconds, setSeconds] = useState(4);
+  const [effect, setEffect] = useState<CounterEffect>("pop");
+  const counting = keyframes.some((k) => k.targetId === element.id && k.property === "counter");
+  const start = Math.max(0, playhead);
+  const end = Math.min(Math.max(start + seconds, start + 0.5), Math.max(start + 0.5, duration));
+
+  return (
+    <Section title="Counter" defaultOpen={counting}>
+      <p className="text-[10px] leading-relaxed text-secondary">
+        Animate the digits of this element as real keyframes — a counting number on screen, with a pop, slam or glow on every step.
+      </p>
+      <div className="grid grid-cols-3 gap-1.5">
+        <label className="block">
+          <span className="label">From</span>
+          <input
+            type="number"
+            className="field !px-1 text-right font-mono text-[10px]"
+            value={from}
+            step={1}
+            onChange={(e) => setFrom(Number(e.target.value))}
+            aria-label="Count from"
+          />
+        </label>
+        <label className="block">
+          <span className="label">To</span>
+          <input
+            type="number"
+            className="field !px-1 text-right font-mono text-[10px]"
+            value={to}
+            step={1}
+            onChange={(e) => setTo(Number(e.target.value))}
+            aria-label="Count to"
+          />
+        </label>
+        <label className="block">
+          <span className="label">Seconds</span>
+          <input
+            type="number"
+            className="field !px-1 text-right font-mono text-[10px]"
+            value={seconds}
+            min={0.5}
+            step={0.5}
+            onChange={(e) => setSeconds(Math.max(0.5, Number(e.target.value)))}
+            aria-label="Count length in seconds"
+          />
+        </label>
+      </div>
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] text-secondary">Effect</span>
+        <Segmented<CounterEffect>
+          label="Counter effect"
+          value={effect}
+          onChange={setEffect}
+          options={COUNTER_EFFECTS.map((item) => ({ value: item.id, label: item.label }))}
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="block">
+          <span className="label">Prefix</span>
+          <input
+            type="text"
+            className="field !px-1 text-[10px]"
+            value={element.counter?.prefix ?? ""}
+            maxLength={4}
+            onChange={(e) =>
+              onAction({ type: "updateElement", id: element.id, patch: { counter: { ...element.counter, prefix: e.target.value.slice(0, 4) } } })
+            }
+            aria-label="Counter prefix"
+          />
+        </label>
+        <label className="block">
+          <span className="label">Suffix</span>
+          <input
+            type="text"
+            className="field !px-1 text-[10px]"
+            value={element.counter?.suffix ?? ""}
+            maxLength={4}
+            onChange={(e) =>
+              onAction({ type: "updateElement", id: element.id, patch: { counter: { ...element.counter, suffix: e.target.value.slice(0, 4) } } })
+            }
+            aria-label="Counter suffix"
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        className="btn btn-outline w-full"
+        disabled={from === to}
+        onClick={() => {
+          // Replacing a count must not stack frames on the old one.
+          const doomed = keyframes
+            .filter(
+              (k) =>
+                k.targetId === element.id &&
+                (k.property === "counter" ||
+                  ((k.property === "scale" || k.property === "brightness") && k.time >= start - 0.05 && k.time <= end + 0.4)),
+            )
+            .map((k) => k.id);
+          const nextStart = Math.min(element.start, start);
+          onAction({
+            type: "batch",
+            actions: [
+              { type: "updateElement", id: element.id, patch: { counter: element.counter ?? {}, start: nextStart, duration: Math.max(element.duration, end - nextStart) } },
+              ...(doomed.length ? [{ type: "removeKeyframes" as const, ids: doomed }] : []),
+              ...buildCounterKeyframes({ targetId: element.id, from, to, start, end, effect }).map((keyframe) => ({
+                type: "addKeyframe" as const,
+                keyframe,
+              })),
+            ],
+          });
+        }}
+      >
+        <Diamond size={11} /> {counting ? "Rebuild the count" : "Add the count"} at {fmtTime(start)}
+      </button>
+      {counting && (
+        <button
+          type="button"
+          className="btn btn-outline w-full"
+          onClick={() =>
+            onAction({
+              type: "removeKeyframes",
+              ids: keyframes.filter((k) => k.targetId === element.id && k.property === "counter").map((k) => k.id),
+            })
+          }
+        >
+          <Trash2 size={11} /> Remove the count
+        </button>
+      )}
     </Section>
   );
 }
@@ -321,7 +479,7 @@ export function TransitionSection({
               onAction({
                 type: "addTransition",
                 transition: transition
-                  ? { ...transition, type: kind.id as TransitionType }
+                  ? { ...transition, type: kind.id as TransitionType, enabled: true }
                   : {
                       id: uid("tr"),
                       fromId: core.segments[item.index - 1]?.id ?? null,
@@ -339,6 +497,25 @@ export function TransitionSection({
       </div>
       {transition && (
         <>
+          {transition.enabled === false && (
+            <p className="text-[10px] leading-relaxed text-secondary">
+              Recorded from the reference, inactive so its frames stay exact. Enable to apply it.
+            </p>
+          )}
+          <button
+            type="button"
+            aria-pressed={transition.enabled !== false}
+            className={`chip w-full !justify-center !text-[10px] ${transition.enabled === false ? "" : "!border-ink !text-ink"}`}
+            onClick={() =>
+              onAction({
+                type: "updateTransition",
+                id: transition.id,
+                patch: { enabled: transition.enabled === false },
+              })
+            }
+          >
+            {transition.enabled === false ? "Enable transition" : "Transition active"}
+          </button>
           <SliderRow
             label="Duration"
             value={transition.duration}

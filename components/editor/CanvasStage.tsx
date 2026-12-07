@@ -11,20 +11,44 @@ import {
   type RefObject,
 } from "react";
 import { canvasSize } from "@/lib/quick";
+import { buildTimeline, clipMap } from "@/lib/quick";
 import { elementAtPoint, elementBox, type ElementBox } from "@/lib/editor/geometry";
 import type { EditorPrefs, EditorTool } from "@/lib/editor/prefs";
+import type { Keyframe } from "@/lib/editor/effects";
+import type { TimelineItem } from "@/lib/quick";
+import { isElementHidden, isElementLocked } from "@/lib/editor/types";
 import type { EditorCore, EditorElement } from "@/lib/editor/types";
 
 type DragMode = "move" | "scale" | "rotate";
+
+/** A direct-manipulation target: an overlay element or the selected main clip. */
+type DragTarget =
+  | { kind: "element"; element: EditorElement; box: ElementBox }
+  | { kind: "segment"; segmentId: string; box: SegmentBox; base: SegmentTransform };
+
+interface SegmentBox {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  scale: number;
+  rotation: number;
+}
+
+interface SegmentTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
 
 interface DragState {
   id: string;
   mode: DragMode;
   startX: number;
   startY: number;
-  box: ElementBox;
-  base: EditorElement;
-  patch: Partial<EditorElement>;
+  target: DragTarget;
+  patch: Partial<EditorElement> | Partial<SegmentTransform>;
   moved: boolean;
   startAngle: number;
   startDistance: number;
@@ -37,6 +61,10 @@ interface Props {
   onPreview: (id: string, patch: Partial<EditorElement>) => void;
   onCancelPreview: () => void;
   onCommit: (id: string, patch: Partial<EditorElement>) => void;
+  /** Live patch of the selected main clip's transform (position/scale/rotation). */
+  onSegmentPreview: (id: string, patch: Partial<SegmentTransform>) => void;
+  /** Commit one transform gesture on the selected main clip as one undo step. */
+  onSegmentCommit: (id: string, patch: Partial<SegmentTransform>) => void;
   onPlaceText: (x: number, y: number) => void;
   onDropClip: (clipId: string, x: number, y: number) => void;
   onDropFiles: (files: File[], x: number, y: number) => void;
@@ -46,6 +74,7 @@ interface Props {
   snapThresholdPx?: number;
   onAddKeyframe?: (id: string) => void;
   onZoom?: () => void;
+  onNotice?: (message: string) => void;
 }
 
 const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), max);
@@ -88,6 +117,96 @@ function nearest(value: number, candidates: number[], tolerance: number): number
   return best;
 }
 
+/** Transform of the selected main clip, with live keyframes resolved at `time`. */
+export interface ClipTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+interface ClipBox {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  scale: number;
+  rotation: number;
+}
+
+/** Keyframe value for a property at `time`, linear between neighbours. */
+function keyframeValue(frames: Keyframe[], property: string, time: number, fallback: number): number {
+  const track = frames.filter((k) => k.property === property).sort((a, b) => a.time - b.time);
+  if (track.length === 0) return fallback;
+  const before = [...track].reverse().find((k) => k.time <= time);
+  const after = track.find((k) => k.time > time);
+  if (!before) return after ? after.value : fallback;
+  if (!after) return before.value;
+  const span = Math.max(0.001, after.time - before.time);
+  const t = Math.min(1, Math.max(0, (time - before.time) / span));
+  return before.value + (after.value - before.value) * t;
+}
+
+/**
+ * The selected main clip's box on the preview. Main clips are full-frame by
+ * default, but clip FX and keyframes can move, scale and rotate them, so the
+ * selection frame follows the same rules as overlay elements.
+ */
+function clipBox(
+  core: EditorCore,
+  time: number,
+  w: number,
+  h: number,
+  items: TimelineItem[],
+): ClipBox | null {
+  if (!core.selectedId) return null;
+  const item = items.find((i) => i.seg.id === core.selectedId);
+  if (!item || time < item.start || time >= item.start + item.duration) return null;
+  const fx = item.seg.fx ?? {};
+  const frames = core.keyframes.filter((k) => k.targetId === core.selectedId);
+  const scale = Math.max(0.05, keyframeValue(frames, "scale", time, fx.scale ?? 1));
+  const rotation = keyframeValue(frames, "rotation", time, fx.rotation ?? 0);
+  return {
+    cx: w / 2 + keyframeValue(frames, "x", time, fx.x ?? 0) * w,
+    cy: h / 2 + keyframeValue(frames, "y", time, fx.y ?? 0) * h,
+    width: w * scale,
+    height: h * scale,
+    scale,
+    rotation,
+  };
+}
+
+/** Whether a frame-space point falls inside a rotated, scaled box. */
+function insideBox(box: { cx: number; cy: number; width: number; height: number; scale: number; rotation: number }, x: number, y: number, pad: number): boolean {
+  const dx = x - box.cx;
+  const dy = y - box.cy;
+  const rad = (box.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const lx = (dx * cos + dy * sin) / box.scale;
+  const ly = (-dx * sin + dy * cos) / box.scale;
+  return Math.abs(lx) <= box.width / 2 + pad && Math.abs(ly) <= box.height / 2 + pad;
+}
+
+/** Corner/rotate handle positions in frame space for a clip box. */
+function handlePoints(box: ClipBox): { x: number; y: number; kind: DragMode }[] {
+  const hw = box.width / 2;
+  const hh = box.height / 2;
+  const rotate = (lx: number, ly: number) => {
+    const rad = (box.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return { x: box.cx + lx * cos - ly * sin, y: box.cy + lx * sin + ly * cos };
+  };
+  return [
+    { ...rotate(-hw, -hh), kind: "scale" },
+    { ...rotate(hw, -hh), kind: "scale" },
+    { ...rotate(hw, hh), kind: "scale" },
+    { ...rotate(-hw, hh), kind: "scale" },
+    { ...rotate(0, -hh - 28 / Math.max(0.001, box.scale)), kind: "rotate" },
+  ];
+}
+
 /** Extract an image URL dragged from a web page (images, links or raw URLs). */
 function imageUrlFromTransfer(dt: DataTransfer): string | null {
   const uriList = dt.getData("text/uri-list");
@@ -126,11 +245,14 @@ export default function CanvasStage({
   onDropClip,
   onDropFiles,
   onDropImageUrl,
+  onSegmentPreview,
+  onSegmentCommit,
   tool = "select",
   canvasPrefs,
   snapThresholdPx = 8,
   onAddKeyframe,
   onZoom,
+  onNotice,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -175,6 +297,12 @@ export default function CanvasStage({
     () => new Map(core.clips.map((clip) => [clip.id, { width: clip.width, height: clip.height }])),
     [core.clips],
   );
+  // Timeline layout, needed to know whether the selected main clip is on
+    // screen at the playhead (and where it starts) for canvas transforms.
+    const clipItems = useMemo(
+    () => buildTimeline(core.segments, clipMap(core.clips)),
+    [core.segments, core.clips],
+  );
   const overlay = canvasPrefs ?? {
     grid: false,
     gridSize: 0.05,
@@ -187,6 +315,11 @@ export default function CanvasStage({
   const ctx = mounted ? canvasRef.current?.getContext("2d") ?? null : null;
   const selected = core.elements.find((e) => e.id === core.selectedElementId) ?? null;
   const shown = draft && selected && draft.id === selected.id ? { ...selected, ...draft.patch } : selected;
+  // Hidden lanes are invisible to the pointer as well as to the canvas.
+  const visibleElements = useMemo(
+    () => core.elements.filter((el) => !isElementHidden(el, core.tracks)),
+    [core.elements, core.tracks],
+  );
   const box = useMemo(
     () =>
       ctx && shown
@@ -194,6 +327,8 @@ export default function CanvasStage({
         : null,
     [ctx, shown, core.playhead, frame.w, frame.h, clipsById],
   );
+  const lockedSelection = shown ? isElementLocked(shown, core.tracks) : false;
+  const hiddenSelection = shown ? isElementHidden(shown, core.tracks) : false;
 
   const pointOf = (e: { clientX: number; clientY: number }) => {
     const rect = rootRef.current!.getBoundingClientRect();
@@ -237,6 +372,11 @@ export default function CanvasStage({
     mode: DragMode,
   ) => {
     if (e.button !== 0) return;
+    // A locked element, or an element on a locked lane, cannot be moved.
+    if (isElementLocked(element, core.tracks)) {
+      onNotice?.("That layer is locked. Unlock it before editing.");
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const p = pointOf(e);
@@ -247,8 +387,35 @@ export default function CanvasStage({
       mode,
       startX: p.x,
       startY: p.y,
-      box: elementBoxValue,
-      base: element,
+      target: { kind: "element", element, box: elementBoxValue },
+      patch: {},
+      moved: false,
+      startAngle: (Math.atan2(dy, dx) * 180) / Math.PI,
+      startDistance: Math.max(1, Math.hypot(dx, dy)),
+    };
+    rootRef.current?.setPointerCapture(e.pointerId);
+  };
+
+  /** Start a direct transform on the selected main clip (position/scale/rotate). */
+  const beginClipDrag = (
+    e: ReactPointerEvent,
+    segmentId: string,
+    box: ClipBox,
+    base: ClipTransform,
+    mode: DragMode,
+  ) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = pointOf(e);
+    const dx = p.x - box.cx;
+    const dy = p.y - box.cy;
+    dragRef.current = {
+      id: segmentId,
+      mode,
+      startX: p.x,
+      startY: p.y,
+      target: { kind: "segment", segmentId, box, base },
       patch: {},
       moved: false,
       startAngle: (Math.atan2(dy, dx) * 180) / Math.PI,
@@ -271,7 +438,7 @@ export default function CanvasStage({
     }
     if (tool === "hand") return;
 
-    const hit = elementAtPoint(ctx, core.elements, core.playhead, frame.w, frame.h, p.x, p.y, clipsById);
+    const hit = elementAtPoint(ctx, visibleElements, core.playhead, frame.w, frame.h, p.x, p.y, clipsById);
     if (tool === "picker") {
       onSelect(hit?.id ?? null);
       if (hit) {
@@ -293,6 +460,43 @@ export default function CanvasStage({
     }
 
     if (!hit) {
+      // No overlay here: the selected main clip is the transform target, the
+      // same way a program monitor works in a regular editor. Drag its body to
+      // move, its corner handles to scale, the top handle to rotate.
+      const box = clipBox(core, core.playhead, frame.w, frame.h, clipItems);
+      if (box) {
+        const handle = handlePoints(box).find((point) => Math.hypot(p.x - point.x, p.y - p.y) < 12);
+        if (handle) {
+          beginClipDrag(
+            e,
+            core.selectedId as string,
+            box,
+            {
+              x: (box.cx - frame.w / 2) / frame.w,
+              y: (box.cy - frame.h / 2) / frame.h,
+              scale: box.scale,
+              rotation: box.rotation,
+            },
+            handle.kind,
+          );
+          return;
+        }
+        if (insideBox(box, p.x, p.y, 6)) {
+          beginClipDrag(
+            e,
+            core.selectedId as string,
+            box,
+            {
+              x: (box.cx - frame.w / 2) / frame.w,
+              y: (box.cy - frame.h / 2) / frame.h,
+              scale: box.scale,
+              rotation: box.rotation,
+            },
+            "move",
+          );
+          return;
+        }
+      }
       onSelect(null);
       return;
     }
@@ -305,13 +509,41 @@ export default function CanvasStage({
     const drag = dragRef.current;
     if (!drag) return;
     const p = pointOf(e);
-    let patch: Partial<EditorElement> = {};
+    let patch: Partial<EditorElement> | Partial<ClipTransform> = {};
+
+    if (drag.target.kind === "segment") {
+      const { box, base } = drag.target;
+      if (drag.mode === "move") {
+        patch = {
+          x: round(clamp(base.x + (p.x - drag.startX) / frame.w, -0.5, 0.5)),
+          y: round(clamp(base.y + (p.y - drag.startY) / frame.h, -0.5, 0.5)),
+        };
+      } else if (drag.mode === "scale") {
+        const distance = Math.hypot(p.x - box.cx, p.y - box.cy);
+        let scale = base.scale * (distance / drag.startDistance);
+        scale = clamp(scale, 0.2, 8);
+        if (Math.abs(scale - 1) < 0.03) scale = 1;
+        patch = { scale: round(scale) };
+      } else {
+        const angle = (Math.atan2(p.y - box.cy, p.x - box.cx) * 180) / Math.PI;
+        let rotation = base.rotation + angle - drag.startAngle;
+        if (e.shiftKey) rotation = Math.round(rotation / 15) * 15;
+        else if (Math.abs(rotation) < 2) rotation = 0;
+        else if (Math.abs(Math.abs(rotation) - 90) < 2) rotation = Math.sign(rotation) * 90;
+        rotation = ((((rotation + 180) % 360) + 360) % 360) - 180;
+        patch = { rotation: Math.round(rotation) };
+      }
+      drag.patch = { ...drag.patch, ...patch };
+      drag.moved = true;
+      onSegmentPreview(drag.id, drag.patch as Partial<ClipTransform>);
+      return;
+    }
 
     if (drag.mode === "move") {
       const min = -CANVAS_OVERSCROLL;
       const max = 1 + CANVAS_OVERSCROLL;
-      let x = round(clamp(drag.base.x + (p.x - drag.startX) / frame.w, min, max));
-      let y = round(clamp(drag.base.y + (p.y - drag.startY) / frame.h, min, max));
+      let x = round(clamp(drag.target.element.x + (p.x - drag.startX) / frame.w, min, max));
+      let y = round(clamp(drag.target.element.y + (p.y - drag.startY) / frame.h, min, max));
       // Alt always gives un-snapped movement, even when a snap mode is on.
       const bypass = e.altKey;
       if (overlay.snapToGrid && !bypass) {
@@ -338,14 +570,14 @@ export default function CanvasStage({
       }
       patch = { x, y };
     } else if (drag.mode === "scale") {
-      const distance = Math.hypot(p.x - drag.box.cx, p.y - drag.box.cy);
-      let scale = drag.base.scale * (distance / drag.startDistance);
-      scale = clamp(scale, 0.2, 3);
+      const distance = Math.hypot(p.x - drag.target.box.cx, p.y - drag.target.box.cy);
+      let scale = drag.target.element.scale * (distance / drag.startDistance);
+      scale = clamp(scale, 0.2, 8);
       if (Math.abs(scale - 1) < 0.03) scale = 1;
       patch = { scale: round(scale) };
     } else {
-      const angle = (Math.atan2(p.y - drag.box.cy, p.x - drag.box.cx) * 180) / Math.PI;
-      let rotation = drag.base.rotation + angle - drag.startAngle;
+      const angle = (Math.atan2(p.y - drag.target.box.cy, p.x - drag.target.box.cx) * 180) / Math.PI;
+      let rotation = drag.target.element.rotation + angle - drag.startAngle;
       if (e.shiftKey) rotation = Math.round(rotation / 15) * 15;
       else if (Math.abs(rotation) < 2) rotation = 0;
       else if (Math.abs(Math.abs(rotation) - 90) < 2) rotation = Math.sign(rotation) * 90;
@@ -356,14 +588,20 @@ export default function CanvasStage({
 
     drag.patch = { ...drag.patch, ...patch };
     drag.moved = true;
-    setDraft({ id: drag.id, patch: drag.patch });
-    onPreview(drag.id, drag.patch);
+    setDraft({ id: drag.id, patch: drag.patch as Partial<EditorElement> });
+    onPreview(drag.id, drag.patch as Partial<EditorElement>);
   };
 
   const finishDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
-    if (drag.moved) onCommit(drag.id, drag.patch);
+    if (drag.moved) {
+      if (drag.target.kind === "segment") {
+        onSegmentCommit(drag.id, drag.patch as Partial<ClipTransform>);
+      } else {
+        onCommit(drag.id, drag.patch as Partial<EditorElement>);
+      }
+    }
     dragRef.current = null;
     setDraft(null);
     setGuides({});
@@ -375,7 +613,7 @@ export default function CanvasStage({
   const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (!ctx || tool === "text" || tool === "zoom" || tool === "picker" || tool === "keyframe" || tool === "hand") return;
     const p = pointOf(e);
-    const hit = elementAtPoint(ctx, core.elements, core.playhead, frame.w, frame.h, p.x, p.y, clipsById);
+    const hit = elementAtPoint(ctx, visibleElements, core.playhead, frame.w, frame.h, p.x, p.y, clipsById);
     if (hit && (hit.kind === "text" || hit.kind === "caption" || hit.kind === "sticker")) {
       onSelect(hit.id);
       setEditing({ id: hit.id, text: hit.text ?? hit.label });
@@ -405,6 +643,40 @@ export default function CanvasStage({
   }, [box, fit]);
 
   const topEdge = corners.length ? { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 } : null;
+  // Selection frame for the main clip: the program-monitor transform target.
+  const clipSelection = useMemo(
+    () => (!box && core.selectedId ? clipBox(core, core.playhead, frame.w, frame.h, clipItems) : null),
+    [box, core, core.playhead, frame.w, frame.h, clipItems],
+  );
+  const clipCorners = useMemo(() => {
+    if (!clipSelection) return [];
+    const rad = (clipSelection.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const hw = (clipSelection.width / 2) * fit.scale;
+    const hh = (clipSelection.height / 2) * fit.scale;
+    const cx = fit.left + clipSelection.cx * fit.scale;
+    const cy = fit.top + clipSelection.cy * fit.scale;
+    return ([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]] as const).map(([x, y]) => ({
+      x: cx + x * cos - y * sin,
+      y: cy + x * sin + y * cos,
+    }));
+  }, [clipSelection, fit]);
+  const clipTopEdge = clipCorners.length
+    ? { x: (clipCorners[0].x + clipCorners[1].x) / 2, y: (clipCorners[0].y + clipCorners[1].y) / 2 }
+    : null;
+  const clipRotateHandle = clipTopEdge && clipSelection
+    ? {
+        x: clipTopEdge.x + Math.sin((clipSelection.rotation * Math.PI) / 180) * 24,
+        y: clipTopEdge.y - Math.cos((clipSelection.rotation * Math.PI) / 180) * 24,
+      }
+    : null;
+  const clipBase = (boxValue: ClipBox): ClipTransform => ({
+    x: (boxValue.cx - frame.w / 2) / frame.w,
+    y: (boxValue.cy - frame.h / 2) / frame.h,
+    scale: boxValue.scale,
+    rotation: boxValue.rotation,
+  });
   const rotateHandle = topEdge && box
     ? {
         x: topEdge.x + Math.sin((box.rotation * Math.PI) / 180) * 24,
@@ -456,7 +728,9 @@ export default function CanvasStage({
         setDropActive(true);
       }}
       onDragLeave={() => setDropActive(false)}
+      onDragEnd={() => setDropActive(false)}
       onDrop={(e) => {
+        setDropActive(false);
         const files = Array.from(e.dataTransfer.files ?? []);
         const clipId = e.dataTransfer.getData("application/x-cue-clip");
         const url = files.length || clipId ? null : imageUrlFromTransfer(e.dataTransfer);
@@ -464,7 +738,6 @@ export default function CanvasStage({
         e.preventDefault();
         // Keep the window-level "add to timeline" handler from also firing.
         e.stopPropagation();
-        setDropActive(false);
         const p = pointOf(e);
         const x = p.x / frame.w;
         const y = p.y / frame.h;
@@ -544,7 +817,7 @@ export default function CanvasStage({
         />
       )}
 
-      {box && corners.length === 4 && !editing && (
+      {box && corners.length === 4 && !editing && !hiddenSelection && (
         <>
           <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
             <polygon
@@ -573,18 +846,19 @@ export default function CanvasStage({
           >
             {shown?.label || "Element"}
           </span>
-          {corners.map((c, i) => (
-            <button
-              key={i}
-              type="button"
-              aria-label={`Resize ${shown?.label ?? "element"}`}
-              title="Drag to resize"
-              className="absolute h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 border border-black bg-white shadow-sm"
-              style={{ left: c.x, top: c.y, cursor: i % 2 === 0 ? "nwse-resize" : "nesw-resize" }}
-              onPointerDown={(e) => beginDrag(e, shown!, box, "scale")}
-            />
-          ))}
-          {rotateHandle && (
+          {!lockedSelection &&
+            corners.map((c, i) => (
+              <button
+                key={i}
+                type="button"
+                aria-label={`Resize ${shown?.label ?? "element"}`}
+                title="Drag to resize"
+                className="absolute h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 border border-black bg-white shadow-sm"
+                style={{ left: c.x, top: c.y, cursor: i % 2 === 0 ? "nwse-resize" : "nesw-resize" }}
+                onPointerDown={(e) => beginDrag(e, shown!, box, "scale")}
+              />
+            ))}
+          {rotateHandle && !lockedSelection && (
             <button
               type="button"
               aria-label={`Rotate ${shown?.label ?? "element"}`}
@@ -592,6 +866,61 @@ export default function CanvasStage({
               className="absolute flex h-[15px] w-[15px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-black bg-white text-[9px] leading-none shadow-sm"
               style={{ left: rotateHandle.x, top: rotateHandle.y, cursor: "grab" }}
               onPointerDown={(e) => beginDrag(e, shown!, box, "rotate")}
+            >
+              ↻
+            </button>
+          )}
+        </>
+      )}
+
+      {clipSelection && clipCorners.length === 4 && !editing && (
+        <>
+          <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
+            <polygon
+              points={clipCorners.map((c) => `${c.x},${c.y}`).join(" ")}
+              fill="none"
+              stroke="rgba(125,211,252,0.95)"
+              strokeWidth={1}
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
+            {clipRotateHandle && clipTopEdge && (
+              <line
+                x1={clipTopEdge.x}
+                y1={clipTopEdge.y}
+                x2={clipRotateHandle.x}
+                y2={clipRotateHandle.y}
+                stroke="rgba(125,211,252,0.8)"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+          <span
+            className="pointer-events-none absolute max-w-[160px] truncate bg-sky-200 px-1.5 py-0.5 font-mono text-[9px] text-black"
+            style={{ left: clipCorners[0].x, top: clipCorners[0].y - 18 }}
+          >
+            {core.clips.find((c) => c.id === core.segments.find((s) => s.id === core.selectedId)?.clipId)?.name ?? "Clip"}
+          </span>
+          {clipCorners.map((c, i) => (
+            <button
+              key={`clip-corner-${i}`}
+              type="button"
+              aria-label="Resize clip"
+              title="Drag to resize the main clip"
+              className="absolute h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 border border-black bg-sky-200 shadow-sm"
+              style={{ left: c.x, top: c.y, cursor: i % 2 === 0 ? "nwse-resize" : "nesw-resize" }}
+              onPointerDown={(e) => beginClipDrag(e, core.selectedId as string, clipSelection, clipBase(clipSelection), "scale")}
+            />
+          ))}
+          {clipRotateHandle && (
+            <button
+              type="button"
+              aria-label="Rotate clip"
+              title="Drag to rotate the main clip · hold Shift for 15° steps"
+              className="absolute flex h-[15px] w-[15px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-black bg-sky-200 text-[9px] leading-none shadow-sm"
+              style={{ left: clipRotateHandle.x, top: clipRotateHandle.y, cursor: "grab" }}
+              onPointerDown={(e) => beginClipDrag(e, core.selectedId as string, clipSelection, clipBase(clipSelection), "rotate")}
             >
               ↻
             </button>

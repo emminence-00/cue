@@ -1,5 +1,5 @@
-import VideoEditor from "@/components/VideoEditor";
+import Landing from "@/components/Landing";
 
 export default function HomePage() {
-  return <VideoEditor />;
+  return <Landing />;
 }

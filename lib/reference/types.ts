@@ -24,6 +24,23 @@ export interface ReferenceMeta {
 
 export type TransitionKind = "cut" | "fade" | "dissolve";
 
+/**
+ * Cheap per-sample heuristics captured during the same frame pass. All values
+ * are plain numbers in 0..1 and align with the samples taken by the analyser,
+ * so the replay engine can infer baked-in effects without a second decode.
+ */
+export interface VisualSignals {
+  times: number[];
+  lum: number[];
+  grain: number[];
+  vignette: number[];
+  chroma: number[];
+  scanline: number[];
+  letterbox: number[];
+  /** 8×5 edge-density grid per sample, row-major. */
+  edgeGrid: number[][];
+}
+
 export interface StyleShot {
   start: number;
   end: number;
@@ -51,6 +68,8 @@ export interface StyleProfile {
   zoomPulse: boolean;
   palette: string[];
   contactSheet: string;
+  /** Optional deeper signals used by the replay recipe engine. */
+  visualSignals?: VisualSignals;
   metrics: {
     saturation: number;
     contrast: number;

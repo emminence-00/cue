@@ -5,6 +5,7 @@
  */
 import { assetFileName, type AssetKind } from "@/lib/assets";
 import { saveMediaFile } from "@/lib/editor/storage";
+import { buildClipImportActions, importClipFromLink } from "@/lib/clips/import";
 import type { EditorCore } from "@/lib/editor/types";
 import {
   audioPeaks,
@@ -14,8 +15,11 @@ import {
   videoThumb,
   type QKind,
 } from "@/lib/quick";
-import { candidateMap, rankCandidates, simplerQueries } from "./assets";
+import { runAutoCommand } from "@/lib/auto/actions";
+import { candidateMap, isDeferredCommand, rankCandidates, simplerQueries } from "./assets";
 import { resolveCommands } from "./commands";
+import { buildBrief } from "@/lib/brief/build";
+import type { BriefPlan } from "@/lib/brief/types";
 import type {
   AssetAttribution,
   AssetCandidate,
@@ -107,22 +111,96 @@ export async function downloadAssetFile(asset: AssetCandidate): Promise<File> {
   return new File([blob], assetFileName({ ...asset, mime }), { type: mime });
 }
 
-/** Used when the model (or local planner) supplies a query instead of a ref. */
+/**
+ * Used when the model (or local planner) supplies a query instead of a ref.
+ * Footage libraries rarely carry a named person or place — Commons usually
+ * has stills of it — so a fruitless video search falls back to images rather
+ * than delivering nothing. Stills are ordinary local clips and can carry
+ * captions and keyframes just like footage.
+ *
+ * Audio queries hit the CC0 SFX library first (whooshes, risers, impacts, UI
+ * clicks, foley, ambience — one route knows what each sound is), then fall
+ * back to the general stock search for music, songs and ambience beds.
+ */
+async function searchKinds(query: string, kind: AssetKind): Promise<AssetCandidate | null> {
+  if (kind === "audio") {
+    try {
+      const res = await fetch(`/api/sfx/search?${new URLSearchParams({ q: query, limit: "4" })}`);
+      if (res.ok) {
+        const data = (await res.json()) as { results?: AssetCandidate[] };
+        const hits = rankCandidates(data.results ?? [], kind, query);
+        if (hits.length > 0) return hits[0];
+      }
+    } catch {
+      /* Fall through to the general stock search. */
+    }
+  }
+  const params = new URLSearchParams({ q: query, kind });
+  try {
+    const res = await fetch(`/api/assets/search?${params}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { results?: AssetCandidate[] };
+    return rankCandidates(data.results ?? [], kind, query)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function searchFor(query: string, kind: AssetKind): Promise<AssetCandidate | null> {
   const queries = [query, ...simplerQueries(query)];
   for (const candidateQuery of queries) {
-    try {
-      const params = new URLSearchParams({ q: candidateQuery, kind });
-      const res = await fetch(`/api/assets/search?${params}`);
-      if (!res.ok) continue;
-      const data = (await res.json()) as { results?: AssetCandidate[] };
-      const ranked = rankCandidates(data.results ?? [], kind, query);
-      if (ranked[0]) return ranked[0];
-    } catch {
-      /* Try the next, broader query. */
+    const hit = await searchKinds(candidateQuery, kind);
+    if (hit) return hit;
+  }
+  if (kind === "video") {
+    for (const candidateQuery of queries) {
+      const hit = await searchKinds(candidateQuery, "image");
+      if (hit) return hit;
     }
   }
   return null;
+}
+
+/** Public wrapper: find the best stock match for a query (with fallbacks). */
+export function findStockAsset(query: string, kind: AssetKind): Promise<AssetCandidate | null> {
+  return searchFor(query, kind);
+}
+
+/**
+ * Several ranked matches for a query, so a caller can move on when one
+ * candidate fails to download (huge originals, dead links, wrong codec).
+ */
+export async function findStockCandidates(
+  query: string,
+  kind: AssetKind,
+  limit = 3,
+  /** Provider shortlist — image beats ask Commons first to stay fast. */
+  providers?: string[],
+): Promise<AssetCandidate[]> {
+  const queries = [query, ...simplerQueries(query)];
+  const kinds: AssetKind[] = kind === "video" ? ["video", "image"] : [kind];
+  const out: AssetCandidate[] = [];
+  const seen = new Set<string>();
+  for (const candidateQuery of queries) {
+    for (const candidateKind of kinds) {
+      const params = new URLSearchParams({ q: candidateQuery, kind: candidateKind });
+      if (providers?.length) params.set("providers", providers.join(","));
+      try {
+        const res = await fetch(`/api/assets/search?${params}`);
+        if (!res.ok) continue;
+        const data = (await res.json()) as { results?: AssetCandidate[] };
+        for (const asset of rankCandidates(data.results ?? [], candidateKind, query)) {
+          if (seen.has(asset.url)) continue;
+          seen.add(asset.url);
+          out.push(asset);
+          if (out.length >= limit) return out;
+        }
+      } catch {
+        /* Try the next query. */
+      }
+    }
+  }
+  return out;
 }
 
 function attributionOf(asset: AssetCandidate): AssetAttribution {
@@ -147,12 +225,17 @@ export interface AssetResolution {
 /**
  * Resolve a whole reply into editor actions. Asset commands are made concrete
  * first; the resulting actions are dispatched as one batch by the caller.
+ *
+ * `options.geminiKey` carries the user's in-memory vision key so an
+ * `importClip` command can describe the sampled stills the same way the
+ * Assistant panel's Clips mode does.
  */
 export async function resolveAssistantCommands(
   commands: AssistantCommand[],
   core: EditorCore,
   candidates: AssetCandidate[],
   onFetch?: (label: string) => void,
+  options: { geminiKey?: string } = {},
 ): Promise<AssetResolution> {
   const refs = candidateMap(candidates);
   let working: EditorCore = core;
@@ -162,8 +245,78 @@ export async function resolveAssistantCommands(
   const resolved: ResolvedCommand[] = [];
 
   for (const cmd of commands) {
-    if (!cmd || cmd.type !== "useAsset") {
+    if (!cmd) continue;
+
+    // Auto-edit commands analyse the real media in this browser (audio decode,
+    // frame sampling) and land as one batch of ordinary reducer actions.
+    if (
+      cmd.type !== "useAsset" &&
+      cmd.type !== "buildBrief" &&
+      cmd.type !== "importClip" &&
+      isDeferredCommand(cmd)
+    ) {
+      onFetch?.("Analysing the media locally");
+      const outcome = await runAutoCommand(cmd, working, onFetch);
+      resolved.push(...outcome.resolved);
+      failures.push(...outcome.failures);
+      continue;
+    }
+
+    if (cmd.type !== "useAsset" && cmd.type !== "buildBrief" && cmd.type !== "importClip") {
       resolved.push(...resolveCommands([cmd], working));
+      continue;
+    }
+
+    // A social link becomes a real local clip: resolve, proxy-download, decode,
+    // stills every 10s, the post's cuts, and a shot sheet when a vision key
+    // exists. The clip joins the batch the caller dispatches as one undo.
+    if (cmd.type === "importClip") {
+      try {
+        const at = Number.isFinite(cmd.at) ? cmd.at : null;
+        const read = await importClipFromLink(cmd.url, {
+          geminiKey: options.geminiKey,
+          at,
+          onStage: onFetch,
+        });
+        const { actions, label } = buildClipImportActions(read, at);
+        // addMedia is added by the caller from newClips; the rest place the
+        // clip, its shot markers and its shot sheet.
+        resolved.push({ action: { type: "batch", actions: actions.filter((a) => a.type !== "addMedia") }, label });
+        newClips.push(read.clip);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : "That clip could not be imported.");
+      }
+      continue;
+    }
+
+    // A whole-cut request runs the Brief pipeline: plan the beats, then fetch
+    // licensed media beat by beat and land the whole cut as one batch.
+    if (cmd.type === "buildBrief") {
+      try {
+        const res = await fetch("/api/brief", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            topic: cmd.topic,
+            runtime: cmd.runtime,
+            music: cmd.music,
+            aspect: working.aspect,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Brief planning failed.");
+        const plan = data.plan as BriefPlan | undefined;
+        if (!plan?.beats?.length) throw new Error("The planner returned no beats.");
+        const built = await buildBrief(plan, working);
+        if (built.action.type !== "batch" || built.action.actions.length === 0) {
+          throw new Error("No free media was found for this topic.");
+        }
+        resolved.push({ action: built.action, label: `Built a ${cmd.runtime}s cut on ${cmd.topic}` });
+        newClips.push(...built.clips ?? []);
+        failures.push(...built.missing.map((query) => `No free media for “${query}”.`));
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : "Could not build that cut.");
+      }
       continue;
     }
 

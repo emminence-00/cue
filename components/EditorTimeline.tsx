@@ -39,10 +39,10 @@ import {
   X,
 } from "lucide-react";
 import { fmtTime, uid, type TimelineItem, type QClip } from "@/lib/quick";
-import { MIN_CLIP, MIN_ELEMENT } from "@/lib/editor/constants";
+import { DEFAULT_CLIP_SECONDS, MIN_CLIP, MIN_ELEMENT } from "@/lib/editor/constants";
 import { waveformPeaks } from "@/lib/editor/render";
 import { makeAudioLayer, makeTextElement } from "@/lib/editor/factories";
-import { trackKindForElement } from "@/lib/editor/types";
+import { trackKindForElement, isAudioLayerHidden, isAudioLayerLocked, isElementHidden, isElementLocked } from "@/lib/editor/types";
 import type { EditorTool } from "@/lib/editor/prefs";
 import type { AudioLayer, EditorAction, EditorCore, EditorElement, Keyframe, Track } from "@/lib/editor/types";
 
@@ -85,12 +85,21 @@ interface TimelineProps {
   items: TimelineItem[];
   total: number;
   onAction: (action: EditorAction) => void;
+  /** Shared delete handler so the toolbar matches the properties panel and keyboard. */
+  onDeleteSelection?: () => void;
   onSeek: (time: number) => void;
   onSelectElement: (id: string | null) => void;
   onAddElement: (element: EditorElement) => void;
   onAddAudio: (layer: AudioLayer) => void;
   onAddOverlay: (clipId: string, start: number, trackId?: string) => void;
-  onInsertSegment: (clipId: string, beforeId: string | null) => void;
+  onInsertSegment: (clipId: string, beforeId: string | null, duration?: number) => void;
+  /** Files dropped straight from the desktop: imported, then placed on that lane. */
+  onDropFiles: (
+    files: File[],
+    lane: { kind: Lane["kind"]; id: string; label: string },
+    at: number,
+    beforeId: string | null,
+  ) => void;
   onNotice: (message: string) => void;
   /** Active editing tool — blade and marker modes change ruler/clip interactions. */
   tool?: EditorTool;
@@ -101,8 +110,6 @@ interface TimelineProps {
   /** Snapping tolerance in screen pixels. */
   snapThreshold?: number;
   showSnapGuides?: boolean;
-  minZoom?: number;
-  maxZoom?: number;
   autoScroll?: boolean;
   /** Optional shared playhead clock; the imperative handle remains the paint path. */
   playheadRef?: RefObject<number>;
@@ -117,8 +124,38 @@ const RULER_HEIGHT = 30;
 // 28px controls make the audio header wider than the other track headers.
 const LEFT_GUTTER = 180;
 const PAD = 16;
-const MIN_ZOOM = 12;
-const MAX_ZOOM = 320;
+
+/**
+ * Zoom is stored as a multiple of the "fit" scale — the level at which the whole
+ * project spans the timeline viewport. A short edit therefore gets a tight scale
+ * and a long one a wide one, instead of every project sharing one fixed
+ * pixels-per-second range. 1× is "the whole project is on screen"; the floor is
+ * below it so one long clip dropped on an empty timeline can still be shrunk
+ * instead of filling the viewport with nothing to compare it to.
+ */
+const ZOOM_OUT_LIMIT = 0.2;
+const ZOOM_IN_LIMIT = 256;
+/** Never divide by an almost-empty timeline when deriving the fit scale. */
+const MIN_FIT_SECONDS = 1;
+/** Stand-in viewport width before the first measurement lands. */
+const FALLBACK_VIEWPORT = 1200;
+/** Slider resolution; the mapping below is exponential, not linear. */
+const ZOOM_SLIDER_STEPS = 1000;
+
+const ZOOM_LOG_MIN = Math.log(ZOOM_OUT_LIMIT);
+const ZOOM_LOG_MAX = Math.log(ZOOM_IN_LIMIT);
+
+/** Slider position for a zoom factor. Exponential so both ends stay precise. */
+function zoomSliderValue(factor: number): number {
+  const clamped = Math.max(ZOOM_OUT_LIMIT, Math.min(ZOOM_IN_LIMIT, factor));
+  return Math.round(((Math.log(clamped) - ZOOM_LOG_MIN) / (ZOOM_LOG_MAX - ZOOM_LOG_MIN)) * ZOOM_SLIDER_STEPS);
+}
+
+/** Zoom factor for a slider position. */
+function zoomFactorFromSlider(value: number): number {
+  const t = Math.max(0, Math.min(1, value / ZOOM_SLIDER_STEPS));
+  return Math.exp(ZOOM_LOG_MIN + t * (ZOOM_LOG_MAX - ZOOM_LOG_MIN));
+}
 
 function timeTicks(pxPerSec: number, width: number): { t: number; major: boolean }[] {
   const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120];
@@ -145,20 +182,20 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
   items,
   total,
   onAction,
+  onDeleteSelection,
   onSeek,
   onSelectElement,
   onAddElement,
   onAddAudio,
   onAddOverlay,
   onInsertSegment,
+  onDropFiles,
   onNotice,
   tool = "select",
   onToolChange,
   snapping = true,
   snapThreshold = 8,
   showSnapGuides = true,
-  minZoom = MIN_ZOOM,
-  maxZoom = MAX_ZOOM,
   autoScroll = true,
   playheadRef: clockRef,
 }, ref) {
@@ -172,10 +209,11 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
   const scrubRef = useRef(false);
   const layersRef = useRef<HTMLDivElement>(null);
   const layersTriggerRef = useRef<HTMLButtonElement>(null);
-  const zoomRef = useRef(52);
+  const zoomRef = useRef(1);
   const zoomAnchorRef = useRef<{ time: number; clientX: number } | null>(null);
   const zoomAnnounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [zoom, setZoom] = useState(52);
+  /** 1 = the whole project fits the viewport; larger values zoom in. */
+  const [zoomFactor, setZoomFactor] = useState(1);
   const [snap, setSnap] = useState(true);
   const [viewport, setViewport] = useState(900);
   const [dragDelta, setDragDelta] = useState(0);
@@ -203,6 +241,16 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
   useEffect(() => setSnap(snapping), [snapping]);
 
   const clips = useMemo(() => new Map(core.clips.map((c) => [c.id, c])), [core.clips]);
+  // The reference scale: pixels per second that make the whole project span the
+  // panel. Everything else in the zoom UI is a multiple of this, so the scale
+  // follows the length of the edit instead of a fixed pixel rate.
+  const fitZoom = useMemo(
+    () => (viewport > 0 ? viewport : FALLBACK_VIEWPORT) / Math.max(total, MIN_FIT_SECONDS),
+    [viewport, total],
+  );
+  const zoom = Math.max(0.01, fitZoom * zoomFactor);
+  /** How much of the project is on screen right now — what the zoom really means. */
+  const visibleSeconds = viewport > 0 ? Math.min(total, viewport / zoom) : total;
   const contentWidth = Math.max(viewport - LEFT_GUTTER, total * zoom + PAD * 2 + 40);
   const xFor = useCallback((t: number) => PAD + t * zoom, [zoom]);
   const tFor = useCallback(
@@ -258,14 +306,21 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
 
   // Debounce zoom announcements so a wheel gesture does not flood a screen reader.
   const announceZoom = useCallback(
-    (value: number) => {
+    (factor: number) => {
       if (zoomAnnounceRef.current) clearTimeout(zoomAnnounceRef.current);
       zoomAnnounceRef.current = setTimeout(
-        () => announce(`Timeline zoom ${value} pixels per second`),
+        () =>
+          announce(
+            factor <= ZOOM_OUT_LIMIT + 0.001
+              ? "Timeline zoomed all the way out"
+              : factor <= 1.001
+                ? "Timeline shows the whole project"
+                : `Timeline zoom ${factor.toFixed(1)} times, showing ${visibleSeconds.toFixed(1)} of ${total.toFixed(1)} seconds`,
+          ),
         200,
       );
     },
-    [announce],
+    [announce, visibleSeconds, total],
   );
   useEffect(
     () => () => {
@@ -274,10 +329,10 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
     [],
   );
 
-  /** Zoom around a viewport X position (or the viewport centre when omitted). */
+  /** Zoom by factor around a viewport X position (or the viewport centre). */
   const applyZoom = useCallback(
     (next: number, clientX?: number) => {
-      const clamped = Math.max(minZoom, Math.min(maxZoom, Math.round(next)));
+      const clamped = Math.max(ZOOM_OUT_LIMIT, Math.min(ZOOM_IN_LIMIT, next));
       const node = scrollRef.current;
       const previous = zoomRef.current;
       if (node && clamped !== previous) {
@@ -287,22 +342,19 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
             ? node.clientWidth / 2
             : Math.max(0, Math.min(node.clientWidth, clientX - rect.left));
         zoomAnchorRef.current = {
-          time: (node.scrollLeft + x - PAD) / previous,
+          time: (node.scrollLeft + x - PAD) / (fitZoom * previous),
           clientX: x,
         };
       }
       zoomRef.current = clamped;
-      setZoom(clamped);
+      setZoomFactor(clamped);
       if (clamped !== previous) announceZoom(clamped);
     },
-    [announceZoom, minZoom, maxZoom],
+    [announceZoom, fitZoom],
   );
-  const zoomIn = useCallback(() => applyZoom(zoomRef.current * 1.3), [applyZoom]);
-  const zoomOut = useCallback(() => applyZoom(zoomRef.current / 1.3), [applyZoom]);
-  const zoomFit = useCallback(
-    () => applyZoom((viewport - LEFT_GUTTER - 40) / Math.max(total, 4)),
-    [applyZoom, viewport, total],
-  );
+  const zoomIn = useCallback(() => applyZoom(zoomRef.current * 1.4), [applyZoom]);
+  const zoomOut = useCallback(() => applyZoom(zoomRef.current / 1.4), [applyZoom]);
+  const zoomFit = useCallback(() => applyZoom(1), [applyZoom]);
 
   // Keep the time under the zoom anchor (pointer or viewport centre) fixed.
   useLayoutEffect(() => {
@@ -366,13 +418,6 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
   }, [context]);
 
   // Move focus into the add-layer menu so it can be used entirely by keyboard.
-  useEffect(() => {
-    if (!addOpen) return;
-    const frame = requestAnimationFrame(() => {
-      addMenuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [addOpen]);
 
   const addTrack = (kind: Exclude<Track["kind"], "main">) => {
     onAction({ type: "addTrack", kind });
@@ -381,20 +426,22 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
     onNotice(`${name} track added — drop media onto it.`);
   };
 
-  const toggleAdd = () => {
-    if (addOpen) {
-      setAddOpen(false);
-      return;
-    }
-    const rect = addTriggerRef.current?.getBoundingClientRect();
-    if (rect) setAddMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
-    setAddOpen(true);
-  };
 
   const removeTrack = (track: Track) => {
+    const elementsMoved = core.elements.filter((el) => elementTrackId(el) === track.id).length;
+    const audioMoved = core.audioLayers.filter((a) => audioTrackId(a) === track.id).length;
+    const hasFallback =
+      core.tracks.some((t) => t.id !== track.id && t.kind === track.kind);
     onAction({ type: "removeTrack", id: track.id });
     announce(`${track.label} track removed`);
-    onNotice(`${track.label} removed — its content moved to the default lane.`);
+    const items = elementsMoved + audioMoved;
+    onNotice(
+      items === 0
+        ? `${track.label} removed.`
+        : hasFallback
+          ? `${track.label} removed — its ${items} item${items === 1 ? "" : "s"} moved to another lane.`
+          : `${track.label} removed — its ${items} item${items === 1 ? "" : "s"} were deleted.`,
+    );
   };
 
   const startRename = (track: Track) => {
@@ -460,7 +507,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
       setContext(null);
       const target = e.target as Node;
       const inLayers = layersRef.current?.contains(target);
-      const inAdd = addMenuRef.current?.contains(target);
+
       if (e instanceof KeyboardEvent) {
         if (e.key === "Escape") {
           if (addOpen) {
@@ -480,7 +527,6 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
           setLayersOpen(false);
           setRenamingId(null);
         }
-        if (!inAdd && !addTriggerRef.current?.contains(target)) setAddOpen(false);
       }
     };
     window.addEventListener("pointerdown", close);
@@ -531,20 +577,20 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
   );
 
   const isSelected = (target: Target) => {
-    if (target.kind === "segment") {
-      return core.selectedId === target.id || core.multiSelectedIds.includes(target.id);
-    }
+    if (core.multiSelectedIds.includes(target.id)) return true;
+    if (target.kind === "segment") return core.selectedId === target.id;
     if (target.kind === "element") return core.selectedElementId === target.id;
     return core.selectedAudioId === target.id;
   };
 
   const selectTarget = (target: Target, additive: boolean) => {
     if (additive && target.kind === "segment") {
+      // Shift-click adds to whatever is selected now, whatever kind it is.
       const current = core.multiSelectedIds.length
         ? core.multiSelectedIds
-        : core.selectedId
-          ? [core.selectedId]
-          : [];
+        : [core.selectedId, core.selectedElementId, core.selectedAudioId].filter(
+            (id): id is string => Boolean(id),
+          );
       const ids = current.includes(target.id)
         ? current.filter((id) => id !== target.id)
         : [...current, target.id];
@@ -552,8 +598,8 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
       return;
     }
     if (target.kind === "segment") onAction({ type: "select", id: target.id });
-    else if (target.kind === "element") onSelectElement(target.id);
-    else onAction({ type: "selectAudio", id: target.id });
+    else if (target.kind === "element") onAction({ type: "selectElement", id: target.id, additive });
+    else onAction({ type: "selectAudio", id: target.id, additive });
   };
 
   const beginDrag = (
@@ -579,8 +625,16 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
       }
       return;
     }
+    // Selection comes first, even on a locked or hidden lane. Guarding it used
+    // to swallow the click, so the item could never be inspected, unhidden or
+    // removed again — and nothing looked selected, which read as a dead button.
+    selectTarget(target, e.shiftKey || e.metaKey || e.ctrlKey);
     if (isLocked(target)) {
       onNotice("That track is locked. Unlock it before editing.");
+      return;
+    }
+    if (isHidden(target)) {
+      onNotice("That layer is hidden. Show it before editing.");
       return;
     }
     if (tool === "split" && target.kind === "segment") {
@@ -599,7 +653,6 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
       announce("Clip slid one position");
       return;
     }
-    selectTarget(target, e.shiftKey || e.metaKey || e.ctrlKey);
 
     let start = 0;
     let duration = 0;
@@ -795,7 +848,20 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
 
   const handleLaneDrop = (e: React.DragEvent, lane: Lane) => {
     e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    // The lane rectangle already starts at the content origin; PAD is part of
+    // that content. Subtracting it again used to drop clips about 16px early.
+    const at = snapTime(tFor(e.clientX - rect.left));
+    const laneNumber = Number(lane.label.slice(1)) || 1;
+    const before = items.find((i) => at < i.start + i.duration / 2)?.seg.id ?? null;
+    // Files dragged in from the desktop: import them, then place them on this lane.
+    const droppedFiles = Array.from(e.dataTransfer.files ?? []);
     const clipId = e.dataTransfer.getData("application/x-cue-clip");
+    if (!clipId && droppedFiles.length > 0) {
+      onDropFiles(droppedFiles, lane, at, before);
+      announce(`${droppedFiles.length} file${droppedFiles.length === 1 ? "" : "s"} added to ${lane.label}`);
+      return;
+    }
     const group = e.dataTransfer.getData("application/x-cue-clips");
     let groupedIds: string[] = [];
     if (group) {
@@ -809,13 +875,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
     const clipIds = groupedIds.length ? groupedIds : clipId ? [clipId] : [];
     const clip = clips.get(clipIds[0] ?? "");
     if (!clip) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    // The lane rectangle already starts at the content origin; PAD is part of
-    // that content. Subtracting it again used to drop clips about 16px early.
-    const at = snapTime(tFor(e.clientX - rect.left));
-    const laneNumber = Number(lane.label.slice(1)) || 1;
     if (groupedIds.length > 1 && lane.kind === "main") {
-      const before = items.find((i) => at < i.start + i.duration / 2)?.seg.id ?? null;
       onAction({ type: "insertSegments", clipIds: groupedIds, beforeId: before });
       announce(`${groupedIds.length} clips added to ${lane.label}`);
       return;
@@ -856,11 +916,16 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
       if (clip.kind === "audio") {
         onAddAudio(makeAudioLayer(clipId, at, Math.min(clip.duration, 30), 1));
       } else {
-        const before = items.find((i) => at < i.start + i.duration / 2)?.seg.id ?? null;
-        onInsertSegment(clipId, before);
+        // A single dropped clip starts short so it never fills the whole
+        // timeline; the right trim handle lengthens it back.
+        onInsertSegment(clipId, before, DEFAULT_CLIP_SECONDS);
       }
     }
-    announce(`${clip.name} added to ${lane.label}`);
+    announce(
+      lane.kind === "main" && clip.kind !== "audio" && clip.duration > DEFAULT_CLIP_SECONDS
+        ? `${clip.name} added to ${lane.label} as a ${DEFAULT_CLIP_SECONDS}s clip — drag its right edge to lengthen`
+        : `${clip.name} added to ${lane.label}`,
+    );
   };
 
   const contextItem = context
@@ -882,6 +947,10 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
 
   /** Alt + arrow moves a focused clip one step earlier/later without a mouse. */
   const nudgeTarget = (target: Target, dir: -1 | 1, label: string) => {
+    if (isLocked(target)) {
+      onNotice("That layer is locked. Unlock it before editing.");
+      return;
+    }
     if (target.kind === "element") {
       const el = core.elements.find((x) => x.id === target.id);
       if (el) {
@@ -903,6 +972,10 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
   };
 
   const removeTarget = (target: Target) => {
+    if (isLocked(target)) {
+      onNotice("That layer is locked. Unlock it before deleting.");
+      return;
+    }
     if (target.kind === "segment") onAction({ type: "remove", id: target.id });
     else if (target.kind === "element") onAction({ type: "removeElement", id: target.id });
     else onAction({ type: "removeAudioLayer", id: target.id });
@@ -938,14 +1011,25 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
     announce(`${track.label} ${key} ${track[key] ? "off" : "on"}`);
   };
 
+  /** A hidden layer is dimmed and refuses edits until it is shown again. */
+  const isHidden = (target: Target) => {
+    if (target.kind === "segment") return core.tracks.find((t) => t.kind === "main")?.hidden ?? false;
+    if (target.kind === "element") {
+      const el = core.elements.find((x) => x.id === target.id);
+      return el ? isElementHidden(el, core.tracks) : false;
+    }
+    const layer = core.audioLayers.find((x) => x.id === target.id);
+    return layer ? isAudioLayerHidden(layer, core.tracks) : false;
+  };
+
   const isLocked = (target: Target) => {
     if (target.kind === "segment") return core.tracks.find((t) => t.kind === "main")?.locked ?? false;
     if (target.kind === "element") {
       const el = core.elements.find((x) => x.id === target.id);
-      return Boolean(el?.locked || core.tracks.find((t) => t.id === elementTrackId(el ?? ({} as EditorElement)))?.locked);
+      return el ? isElementLocked(el, core.tracks) : false;
     }
     const layer = core.audioLayers.find((x) => x.id === target.id);
-    return Boolean(layer?.locked || core.tracks.find((t) => t.id === audioTrackId(layer ?? ({} as AudioLayer)))?.locked);
+    return layer ? isAudioLayerLocked(layer, core.tracks) : false;
   };
 
   const addKeyframeForSelection = () => {
@@ -1112,16 +1196,20 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
         </button>
         <button
           type="button"
-          title="Delete selected (Delete)"
+          title="Delete selected (Delete / ⌫)"
           aria-label="Delete selected"
           className="icon-btn !h-8 !w-8 hover:!text-danger"
           onClick={() => {
-            if (core.multiSelectedIds.length > 1) onAction({ type: "removeMany", ids: core.multiSelectedIds });
+            if (onDeleteSelection) {
+              onDeleteSelection();
+              return;
+            }
+            if (core.multiSelectedIds.length > 0) onAction({ type: "removeMany", ids: core.multiSelectedIds });
             else if (core.selectedId) onAction({ type: "remove", id: core.selectedId });
             else if (core.selectedElementId) onAction({ type: "removeElement", id: core.selectedElementId });
             else if (core.selectedAudioId) onAction({ type: "removeAudioLayer", id: core.selectedAudioId });
           }}
-          disabled={!core.selectedId && !core.selectedElementId && !core.selectedAudioId}
+          disabled={!core.selectedId && !core.selectedElementId && !core.selectedAudioId && core.multiSelectedIds.length === 0}
         >
           <Trash2 size={13} />
         </button>
@@ -1189,18 +1277,22 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
         </button>
         <input
           type="range"
-          min={minZoom}
-          max={maxZoom}
-          step={2}
-          value={zoom}
-          onChange={(e) => applyZoom(Number(e.target.value))}
+          min={0}
+          max={ZOOM_SLIDER_STEPS}
+          step={1}
+          value={zoomSliderValue(zoomFactor)}
+          onChange={(e) => applyZoom(zoomFactorFromSlider(Number(e.target.value)))}
           className="!w-[80px]"
           aria-label="Timeline zoom"
-          aria-valuetext={`${zoom} pixels per second`}
+          aria-valuetext={`${visibleSeconds.toFixed(1)} of ${total.toFixed(1)} seconds visible`}
           aria-keyshortcuts="+ -"
         />
-        <span className="w-[62px] shrink-0 font-mono text-[10px] tabular-nums text-secondary" aria-hidden>
-          {zoom} px/s
+        <span className="hidden w-[86px] shrink-0 font-mono text-[10px] tabular-nums text-secondary sm:block" aria-hidden>
+          {zoomFactor > 1.001
+            ? `${fmtTime(visibleSeconds)} of ${fmtTime(total)}`
+            : zoomFactor < 0.999
+              ? `${zoomFactor.toFixed(1)}× out`
+              : `${fmtTime(total)} · fit`}
         </span>
         <button type="button" title="Zoom in (+)" aria-label="Zoom in" aria-keyshortcuts="+" className="icon-btn !h-8 !w-8" onClick={zoomIn}>
           <Plus size={13} />
@@ -1216,21 +1308,11 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
           Fit
         </button>
         <div className="flex-1" />
-        <span className="font-mono text-[9px] text-secondary" aria-hidden>
-          {zoom}px/s
-        </span>
-        <button
-          ref={addTriggerRef}
-          type="button"
-          title="Add a layer (track)"
-          aria-label="Add layer"
-          aria-haspopup="menu"
-          aria-expanded={addOpen}
-          className="btn btn-outline btn-xs ml-auto"
-          onClick={toggleAdd}
-        >
-          <Plus size={12} /> Add layer
-        </button>
+        {zoomFactor > 1.001 && (
+          <span className="font-mono text-[9px] text-secondary" aria-hidden>
+            {zoomFactor.toFixed(1)}×
+          </span>
+        )}
         <button
           ref={layersTriggerRef}
           type="button"
@@ -1239,7 +1321,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
           aria-expanded={layersOpen}
           aria-controls="timeline-layers"
           aria-keyshortcuts="L"
-          className="btn btn-outline btn-xs"
+          className="btn btn-outline btn-xs ml-auto"
           onClick={() => setLayersOpen((v) => !v)}
         >
           <Layers size={12} /> Layers
@@ -1248,7 +1330,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
 
       {/* ruler + lanes */}
       <div
-        className="editor-scroll flex min-h-0 flex-1 overflow-y-auto"
+        className="editor-scroll flex min-h-0 flex-1 overflow-auto bg-[#0d0d0d]"
         onScroll={(e) => {
           // The horizontal scroll pane is its own scroll container, so the
           // ruler's sticky offset has to follow the outer vertical scroll.
@@ -1349,7 +1431,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                         <Headphones size={10} />
                       </button>
                     )}
-                    {!lane.builtIn && (
+                    {lane.kind !== "main" && (
                       <button
                         type="button"
                         title={`Remove ${lane.label}`}
@@ -1569,7 +1651,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                 style={{ left: xFor(currentTime()) }}
                 aria-hidden
               >
-                <span className="absolute -left-[5px] top-0 h-0 w-0 border-l-[5px] border-r-[5px] border-t-[8px] border-l-transparent border-r-transparent border-t-ink" />
+                <span className="absolute -left-[5px] top-0 h-0 w-0 border-l-[5px] border-r-[5px] border-t-[8px] border-l-transparent border-r-transparent border-t-accent" />
               </span>
             </div>
 
@@ -1584,10 +1666,11 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                 data-solo={lane.kind === "audio" ? Boolean(tracks.find((t) => t.id === lane.id)?.solo) : undefined}
                 onDragOver={(e) => {
                   const types = e.dataTransfer.types;
-                  if (
-                    (types.includes("application/x-cue-clip") || types.includes("application/x-cue-clips")) &&
-                    !lane.hidden
-                  ) {
+                  const usable =
+                    types.includes("application/x-cue-clip") ||
+                    types.includes("application/x-cue-clips") ||
+                    types.includes("Files");
+                  if (usable && !lane.hidden) {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "copy";
                   }
@@ -1630,6 +1713,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                       }}
                       onSelect={() => selectTarget({ kind: "segment", id: item.seg.id }, false)}
                       onNudge={(dir) => nudgeTarget({ kind: "segment", id: item.seg.id }, dir, item.clip.name)}
+                      onDelete={() => removeTarget({ kind: "segment", id: item.seg.id })}
                       onPointerDown={(e, mode) => beginDrag(e, { kind: "segment", id: item.seg.id }, mode)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1660,6 +1744,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                       }}
                       onSelect={() => selectTarget({ kind: "segment", id: item.seg.id }, false)}
                       onNudge={(dir) => nudgeTarget({ kind: "segment", id: item.seg.id }, dir, item.clip.name)}
+                      onDelete={() => removeTarget({ kind: "segment", id: item.seg.id })}
                       onPointerDown={(e, mode) => beginDrag(e, { kind: "segment", id: item.seg.id }, mode)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1690,6 +1775,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                       }}
                       onSelect={() => selectTarget({ kind: "element", id: el.id }, false)}
                       onNudge={(dir) => nudgeTarget({ kind: "element", id: el.id }, dir, el.label)}
+                      onDelete={() => removeTarget({ kind: "element", id: el.id })}
                       onPointerDown={(e, mode) => beginDrag(e, { kind: "element", id: el.id }, mode)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1719,6 +1805,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                       }}
                       onSelect={() => selectTarget({ kind: "element", id: el.id }, false)}
                       onNudge={(dir) => nudgeTarget({ kind: "element", id: el.id }, dir, el.text || el.label)}
+                      onDelete={() => removeTarget({ kind: "element", id: el.id })}
                       onPointerDown={(e, mode) => beginDrag(e, { kind: "element", id: el.id }, mode)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1749,6 +1836,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                       }}
                       onSelect={() => selectTarget({ kind: "audio", id: layer.id }, false)}
                       onNudge={(dir) => nudgeTarget({ kind: "audio", id: layer.id }, dir, clips.get(layer.clipId)?.name ?? "Audio")}
+                      onDelete={() => removeTarget({ kind: "audio", id: layer.id })}
                       onPointerDown={(e, mode) => beginDrag(e, { kind: "audio", id: layer.id }, mode)}
                         onContextMenu={(e) => {
                           e.preventDefault();
@@ -1769,45 +1857,25 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
               />
             )}
 
+
+
             {/* playhead */}
             <div
               ref={playheadElRef}
               className="pointer-events-none absolute z-20"
               style={{ left: xFor(currentTime()), top: 0, bottom: 0 }}
             >
-              <span className="absolute inset-y-0 left-[-1px] w-[2px] bg-ink" />
+              <span className="absolute inset-y-0 left-[-1px] w-[2px] bg-accent" />
             </div>
           </div>
         </div>
       </div>
 
       <div className="flex h-7 shrink-0 items-center justify-between border-t border-line bg-panel px-3 font-mono text-[10px] text-secondary">
-        <span>{items.length} clips · {core.elements.length} elements · {core.audioLayers.length} audio layers · {lanes.length} tracks</span>
-        <span ref={footerTimeRef}>{fmtTime(currentTime())} / {fmtTime(total)}</span>
+        <span className="truncate">{items.length} clips · {core.elements.length} elements · {core.audioLayers.length} audio · {lanes.length} tracks</span>
+        <span ref={footerTimeRef} className="shrink-0 pl-3">{fmtTime(currentTime())} / {fmtTime(total)}</span>
       </div>
 
-      {addOpen && (
-        <div
-          ref={addMenuRef}
-          role="menu"
-          aria-label="Add layer"
-          className="fade-in fixed z-[80] w-[190px] border border-line bg-surface py-1 shadow-lg"
-          style={{ top: addMenuPos.top, right: addMenuPos.right }}
-          onPointerDown={(e) => e.stopPropagation()}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              setAddOpen(false);
-              addTriggerRef.current?.focus();
-            }
-          }}
-        >
-          <MenuItem label="Video overlay track" onClick={() => { addTrack("video"); setAddOpen(false); }} />
-          <MenuItem label="Text track" onClick={() => { addTrack("text"); setAddOpen(false); }} />
-          <MenuItem label="Audio track" onClick={() => { addTrack("audio"); setAddOpen(false); }} />
-        </div>
-      )}
 
       {layersOpen && (
         <div
@@ -1921,7 +1989,7 @@ const EditorTimeline = forwardRef<TimelineHandle, TimelineProps>(function Editor
                       </span>
                     );
                   })()}
-                  {!lane.builtIn && (
+                  {lane.kind !== "main" && (
                     <button
                       type="button"
                       className="icon-btn !h-7 !w-7 hover:!text-danger"
@@ -2141,6 +2209,7 @@ function Clip({
   onKeyframe,
   onSelect,
   onNudge,
+  onDelete,
   onPointerDown,
   onContextMenu,
 }: {
@@ -2159,6 +2228,8 @@ function Clip({
   onKeyframe?: (keyframe: Keyframe) => void;
   onSelect: () => void;
   onNudge: (dir: -1 | 1) => void;
+  /** Remove this one layer — the in-place equivalent of the Delete key. */
+  onDelete: () => void;
   onPointerDown: (e: ReactPointerEvent, mode: DragState["mode"]) => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
@@ -2201,24 +2272,46 @@ function Clip({
       onContextMenu={onContextMenu}
       title={`${label} · ${duration.toFixed(2)}s`}
     >
+      <button
+        type="button"
+        className="timeline-clip-delete"
+        aria-label={`Delete ${label}`}
+        title={`Delete ${label}`}
+        // Stopping propagation keeps the click from also selecting or dragging.
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+        }}
+      >
+        <X size={9} strokeWidth={2.5} />
+      </button>
       {clip?.thumb && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={clip.thumb} alt="" className="absolute inset-0 h-full w-full object-cover opacity-20" draggable={false} />
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={clip.thumb} alt="" className="clip-thumb absolute inset-0 h-full w-full object-cover" draggable={false} />
+          {width >= 44 && <span className="clip-scrim" aria-hidden />}
+        </>
       )}
       {clip?.kind === "audio" && (
         <div className="absolute inset-x-1 bottom-1 top-3 flex items-center gap-[1px] overflow-hidden opacity-60" aria-hidden>
           {peaks.map((peak, i) => (
             <span
               key={i}
-              className="min-w-[1px] flex-1 bg-mute"
+              className="wave-peak min-w-[1px] flex-1"
               style={{ height: `${Math.max(8, peak * 88)}%` }}
             />
           ))}
         </div>
       )}
-      <span className="absolute left-2 top-1.5 z-10 max-w-[calc(100%-16px)] truncate text-[10px] font-medium text-ink">
-        {label}
-      </span>
+      {width >= 44 && (
+        <span className="absolute left-2 top-1.5 z-10 max-w-[calc(100%-16px)] truncate text-[10px] font-medium text-ink">
+          {label}
+        </span>
+      )}
       {width > 70 && (
         <span className="absolute bottom-1 right-1.5 z-10 font-mono text-[8px] text-mute">
           {duration.toFixed(1)}s{fade && fade !== "none" ? " · fx" : ""}

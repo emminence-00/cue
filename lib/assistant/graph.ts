@@ -1,16 +1,19 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { callJson, getProviderStatus } from "@/lib/ai";
 import { searchAssets } from "@/lib/assets/providers";
+import { searchSfxLibrary } from "@/lib/sfx/library";
 import { emptyCore, type EditorCore } from "@/lib/editor/types";
 import {
   MAX_ASSET_CANDIDATES,
   MAX_ASSET_INTENTS,
   assetDescriptors,
+  isDeferredCommand,
   localAssetIntents,
   mightNeedAssets,
   rankCandidates,
   simplerQueries,
   validAssetCommands,
+  validDeferredCommand,
 } from "./assets";
 import { resolveCommands } from "./commands";
 import { planLocally } from "./local";
@@ -26,6 +29,7 @@ import type {
   AssetDescriptor,
   AssetIntent,
   AssetKind,
+  AssistantCommand,
   AssistantReply,
   AssistantResponse,
   TimelineSnapshot,
@@ -41,6 +45,9 @@ const latest = <T>(fallback: () => T) =>
   Annotation<T>({ reducer: (_current: T, update: T) => update, default: fallback });
 
 const ASSET_KINDS = new Set<AssetKind>(["video", "image", "sticker", "audio"]);
+
+/** Upper bound on commands one reply may dispatch; larger plans get trimmed. */
+const MAX_REPLY_COMMANDS = 24;
 
 /**
  * Asset-aware assistant state machine:
@@ -73,6 +80,8 @@ const AssistantState = Annotation.Root({
     default: () => 0,
   }),
   accepted: latest<boolean>(() => false),
+  /** False once the model's reply is unusable and retrying would only be slower. */
+  usable: latest<boolean>(() => true),
   reply: latest<AssistantReply | null>(() => null),
 });
 
@@ -104,6 +113,8 @@ async function discover(state: State) {
         })),
         frame: state.snapshot.aspect,
       }),
+      null,
+      0.3,
     );
     const raw = (result as { searches?: unknown; reason?: unknown } | null)?.searches;
     const searches = Array.isArray(raw)
@@ -147,6 +158,20 @@ async function search(state: State) {
       if (outcome.status !== "fulfilled") continue;
       found.push(...outcome.value.results);
     }
+    // Sound effects come from the CC0 free-sfx-library first: its catalogue
+    // knows what each file is (name, category, source), so the ranked
+    // candidates the model picks from are real whooshes and risers rather
+    // than whatever field recording a title match returns.
+    const effectQueries = queries.filter((intent) => intent.kind === "audio");
+    if (effectQueries.length > 0) {
+      const sfx = await Promise.allSettled(
+        effectQueries.map((intent) => searchSfxLibrary(intent.query, 4)),
+      );
+      for (const outcome of sfx) {
+        if (outcome.status !== "fulfilled") continue;
+        found.push(...outcome.value);
+      }
+    }
     return found;
   };
 
@@ -167,6 +192,18 @@ async function search(state: State) {
       .slice(0, 2)
       .map((query) => ({ query, kind: preferred ?? "video" as AssetKind }));
     if (fallbacks.length) results = await collect(fallbacks);
+  }
+
+  // Footage libraries carry few named people or places; Commons usually has
+  // stills of them. A still sequence with captions beats an empty result.
+  if (results.length === 0 && preferred === "video") {
+    const fallbackQueries = [
+      ...new Set([...localAssetIntents(state.prompt).map((intent) => intent.query), ...intents.map((intent) => intent.query)]),
+    ]
+      .filter((query) => query.length >= 3)
+      .slice(0, 2)
+      .map((query) => ({ query, kind: "image" as AssetKind }));
+    if (fallbackQueries.length) results = await collect(fallbackQueries);
   }
 
   const byUrl = new Set<string>();
@@ -198,9 +235,18 @@ async function draft(state: State) {
     buildAssetPrompt(state.inventory, state.candidates, state.searchNote);
 
   try {
-    const candidate = await callJson<unknown>(system, payload);
+    // Planning is a precision task: a low temperature keeps clip numbers and
+    // times anchored to the snapshot instead of drifting into inventions.
+    const candidate = await callJson<unknown>(system, payload, null, 0.15);
     if (!isAssistantReply(candidate)) throw new Error("Malformed assistant response");
-    const commands = candidate.commands.slice(0, 14);
+    // One reply may lay down a full sequence (topic requests want clips,
+    // captions and music), but it stays bounded so a runaway model cannot
+    // queue an unbounded batch. Say so when a plan is truncated.
+    const commands = candidate.commands.slice(0, MAX_REPLY_COMMANDS);
+    const dropped = candidate.commands.length - commands.length;
+    if (dropped > 0) {
+      state.note = `The plan was trimmed to the first ${MAX_REPLY_COMMANDS} commands (${dropped} more were dropped).`;
+    }
     // A model can answer a request for new media with a clarifying question
     // instead of a useAsset command. The local planner already knows how to
     // search, import and place that media, so hand the whole request to it.
@@ -226,13 +272,56 @@ async function draft(state: State) {
 
 function verify(state: State) {
   const commands = state.draft?.commands ?? [];
-  const ordinary = commands.filter((cmd) => cmd?.type !== "useAsset");
-  const resolved = resolveCommands(ordinary, state.core);
-  const assetsOk = validAssetCommands(commands, state.core, state.candidates);
-  if (commands.length > 0 && (resolved.length !== ordinary.length || !assetsOk)) {
-    return { accepted: false, note: "Some commands did not match the timeline or the available assets." };
+  /**
+   * Accept a plan per command, not all-or-nothing: one bad command in a
+   * twelve-step plan used to throw the whole reply away and fall back to the
+   * local planner, which understands far less. Valid commands survive, the
+   * rest are dropped and noted.
+   */
+  const usable: AssistantCommand[] = [];
+  let assetOk = true;
+  for (const cmd of commands) {
+    if (!cmd) continue;
+    if (isDeferredCommand(cmd)) {
+      if (cmd.type === "useAsset") {
+        if (validAssetCommands([cmd], state.core, state.candidates)) usable.push(cmd);
+        else assetOk = false;
+      } else if (validDeferredCommand(cmd)) {
+        usable.push(cmd);
+      } else {
+        assetOk = false;
+      }
+      continue;
+    }
+    if (resolveCommands([cmd], state.core).length > 0) usable.push(cmd);
   }
-  return { accepted: true, reply: state.draft };
+  const dropped = commands.length - usable.length;
+  if (commands.length > 0 && usable.length === 0) {
+    return { accepted: false, note: "None of those commands matched the timeline or the available assets." };
+  }
+  // A model that answers with only a clarifying question applies no edit. The
+  // local planner already understands these requests, so use it instead of
+  // spending a second slow round trip on the same question.
+  if (commands.length === 0 && state.plan.commands.length > 0) {
+    return {
+      accepted: false,
+      usable: false,
+      note: "The model asked for more detail; used the local edit plan.",
+    };
+  }
+  return {
+    accepted: true,
+    reply: state.draft
+      ? {
+          ...state.draft,
+          commands: usable,
+          ...(dropped > 0 && !assetOk
+            ? { message: `${state.draft.message} Dropped ${dropped} command${dropped === 1 ? "" : "s"} that didn't fit the timeline.`.trim() }
+            : {}),
+        }
+      : null,
+    note: dropped > 0 ? `Dropped ${dropped} command${dropped === 1 ? "" : "s"} that didn't fit the timeline.` : undefined,
+  };
 }
 
 function retry() {
@@ -253,6 +342,11 @@ function fallback(state: State) {
 }
 
 function routePrepare(state: State): "discover" | "search" | "generate" {
+  // Auto-edit requests ("remove the silence") need no media discovery — skip
+  // straight to plan generation and save a model round trip.
+  if (state.plan.commands.some((cmd) => isDeferredCommand(cmd) && cmd.type !== "useAsset")) {
+    return "generate";
+  }
   if (getProviderStatus().configured && mightNeedAssets(state.prompt)) return "discover";
   if (state.intents.length > 0) return "search";
   return "generate";
@@ -268,6 +362,7 @@ function routeDraft(state: State): "verify" | "fallback" {
 
 function routeVerify(state: State): "retry" | "fallback" | typeof END {
   if (state.accepted) return END;
+  if (!state.usable) return "fallback";
   return state.attempt >= 1 ? "fallback" : "retry";
 }
 
@@ -290,19 +385,104 @@ const workflow = new StateGraph(AssistantState)
 
 export const assistantGraph = workflow.compile();
 
+/** Fold a finished run into the response shape the browser expects. */
+function responseOf(result: Partial<State>): AssistantResponse {
+  const status = getProviderStatus();
+  return {
+    reply: result.reply ?? { message: "I couldn't plan that edit.", commands: [] },
+    mode: result.mode ?? "local",
+    provider: result.mode === "ai" ? status.provider : null,
+    assets: result.candidates ?? [],
+    engine: "langgraph",
+    note: result.note ? String(result.note).slice(0, 200) : undefined,
+  };
+}
+
 export async function runAssistant(input: {
   prompt: string;
   snapshot: TimelineSnapshot;
   history: HistoryTurn[];
 }): Promise<AssistantResponse> {
   const result = await assistantGraph.invoke(input);
-  const status = getProviderStatus();
+  return responseOf(result);
+}
 
-  return {
-    reply: result.reply ?? { message: "I couldn't plan that edit.", commands: [] },
-    mode: result.mode,
-    provider: result.mode === "ai" ? status.provider : null,
-    assets: result.candidates,
-    engine: "langgraph",
-  };
+/** Human-readable label for a graph node, shown live in the composer. */
+export function nodeLabel(node: string): string {
+  switch (node) {
+    case "prepare":
+      return "Reading the timeline";
+    case "discover":
+      return "Deciding what media is missing";
+    case "search":
+      return "Searching licensed stock";
+    case "generate":
+      return "Writing the edit plan";
+    case "verify":
+      return "Checking the plan against the timeline";
+    case "retry":
+      return "Retrying the plan";
+    case "fallback":
+      return "Switching to the local planner";
+    default:
+      return "Working";
+  }
+}
+
+/** One progress tick emitted while the graph runs. */
+export interface AssistantStreamEvent {
+  /** The graph node that just ran, or "done"/"error" for the final tick. */
+  stage: string;
+  label: string;
+  /** Set on the final tick. */
+  result?: AssistantResponse;
+  /** Set on the "error" tick. */
+  error?: string;
+}
+
+/**
+ * Stream graph progress. `streamMode: ["updates","values"]` gives both the
+ * node name that just ran (for the live trace) and a full state snapshot (so
+ * the final chunk is the finished run, including stock candidates).
+ */
+export async function* streamAssistant(input: {
+  prompt: string;
+  snapshot: TimelineSnapshot;
+  history: HistoryTurn[];
+}): AsyncGenerator<AssistantStreamEvent> {
+  let latest: Partial<State> = {};
+  try {
+    const stream = await assistantGraph.stream(input, {
+      streamMode: ["updates", "values"],
+      subgraphs: false,
+    });
+    for await (const chunk of stream as AsyncIterable<unknown>) {
+      // Multiple stream modes yield [mode, payload] pairs.
+      const isPair = Array.isArray(chunk) && chunk.length === 2;
+      const mode = isPair ? String((chunk as unknown[])[0]) : "values";
+      const payload = (isPair ? (chunk as unknown[])[1] : chunk) as unknown;
+
+      if (mode === "updates") {
+        if (payload && typeof payload === "object") {
+          for (const node of Object.keys(payload as Record<string, unknown>)) {
+            yield { stage: node, label: nodeLabel(node) };
+          }
+        }
+        continue;
+      }
+
+      if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+        latest = payload as Partial<State>;
+      }
+    }
+  } catch (error) {
+    yield {
+      stage: "error",
+      label: "The request failed",
+      error: error instanceof Error ? error.message : "Assistant request failed",
+    };
+    return;
+  }
+
+  yield { stage: "done", label: "Ready", result: responseOf(latest) };
 }

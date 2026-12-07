@@ -24,7 +24,7 @@ const PROVIDER_ENV: Record<
     defaultModel: "gemini-2.5-flash",
   },
   nim: {
-    keys: ["NVIDIA_API_KEY", "NVIDIA_NIM_API_KEY"],
+    keys: ["NVIDIA_NIM_API_KEY"],
     model: "NVIDIA_MODEL",
     defaultModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
   },
@@ -32,6 +32,19 @@ const PROVIDER_ENV: Record<
 
 function env(name: string) {
   return (process.env[name] || "").trim();
+}
+
+/**
+ * How long a model may take before Cue gives up on it. Some hosted models hold
+ * a request for minutes; waiting that long with a spinner on screen is worse
+ * than failing fast, because `callJson`'s callers fall back to the local
+ * planner. Override with AI_TIMEOUT_MS.
+ */
+const MODEL_TIMEOUT_MS = Number(env("AI_TIMEOUT_MS")) > 0 ? Number(env("AI_TIMEOUT_MS")) : 40_000;
+
+function timeoutSignal(): AbortSignal | undefined {
+  if (typeof AbortSignal?.timeout !== "function") return undefined;
+  return AbortSignal.timeout(MODEL_TIMEOUT_MS);
 }
 
 /** Saved keys win over env vars; both are server-side only. */
@@ -95,6 +108,11 @@ export async function callJson<T>(
   system: string,
   user: string,
   requestedProvider?: Provider | null,
+  /**
+   * Creative calls stay at 0.7; planning calls (edit commands, asset intent)
+   * pass a low value — a chatty temperature invents clip numbers and times.
+   */
+  temperature = 0.7,
 ): Promise<T> {
   const saved = readSavedAIConfig();
   const status = getProviderStatus();
@@ -115,13 +133,14 @@ export async function callJson<T>(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
+        signal: timeoutSignal(),
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": key,
         },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: `${system}\n\n${user}` }] }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.7 },
+          generationConfig: { responseMimeType: "application/json", temperature },
         }),
       },
     );
@@ -147,6 +166,7 @@ export async function callJson<T>(
     }
     const res = await fetch(url, {
       method: "POST",
+      signal: timeoutSignal(),
       headers,
       body: JSON.stringify({
         model,
@@ -154,7 +174,7 @@ export async function callJson<T>(
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        temperature: 0.7,
+        temperature,
         response_format: { type: "json_object" },
       }),
     });

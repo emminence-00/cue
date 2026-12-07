@@ -59,7 +59,7 @@ const PROVIDERS: {
   {
     id: "nim",
     name: "NVIDIA NIM",
-    envs: ["NVIDIA_API_KEY", "NVIDIA_NIM_API_KEY", "NVIDIA_MODEL"],
+    envs: ["NVIDIA_NIM_API_KEY", "NVIDIA_MODEL"],
     hint: "NVIDIA-hosted open models.",
     url: "https://build.nvidia.com/",
     defaultModel: "nvidia/nemotron-3.5-lightning-30b-a3b",

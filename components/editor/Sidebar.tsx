@@ -2,9 +2,9 @@
 
 import {
   AudioLines,
-  Bot,
   Captions,
   Clapperboard,
+  Eraser,
   Film,
   ImagePlus,
   Mic2,
@@ -15,12 +15,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sticker,
+  SwatchBook,
   Type,
+  Wand2,
   WandSparkles,
 } from "lucide-react";
 
 export type ToolSection =
-  | "ai"
   | "media"
   | "assets"
   | "audio"
@@ -35,30 +36,56 @@ export type ToolSection =
   | "aimedia"
   | "color"
   | "reframe"
-  | "pilot"
   | "captions"
-  | "assistant";
+  | "assistant"
+  | "edits"
+  | "clips"
+  | "style"
+  | "brief";
 
+/**
+ * The manual tools — the left-hand group of the editor navbar. The language-
+ * driven surfaces are their own group: see `ASSISTANT_TOOLS`.
+ */
 export const TOOLS: { id: ToolSection; label: string; icon: typeof Film }[] = [
-  { id: "ai", label: "AI Edit", icon: Sparkles },
   { id: "media", label: "Media", icon: Clapperboard },
   { id: "audio", label: "Audio", icon: AudioLines },
   { id: "music", label: "Music", icon: Music2 },
+  { id: "voice", label: "Voice", icon: Mic2 },
   { id: "text", label: "Text", icon: Type },
   { id: "stickers", label: "Stickers", icon: Sticker },
   { id: "effects", label: "Effects", icon: WandSparkles },
   { id: "transitions", label: "Transitions", icon: Film },
   { id: "filters", label: "Filters", icon: SlidersHorizontal },
-  { id: "cutout", label: "Cutout", icon: WandSparkles },
-  { id: "aimedia", label: "AI Media", icon: ImagePlus },
   { id: "color", label: "Colour", icon: Palette },
+  { id: "cutout", label: "Cutout", icon: Eraser },
   { id: "reframe", label: "Reframe", icon: ScanLine },
-  { id: "pilot", label: "EditPilot", icon: Bot },
   { id: "captions", label: "Captions", icon: Captions },
+  { id: "aimedia", label: "AI Media", icon: ImagePlus },
   { id: "assets", label: "Find", icon: Search },
-  { id: "voice", label: "Voice", icon: Mic2 },
-  { id: "assistant", label: "Assistant", icon: Sparkles },
 ];
+
+/**
+ * Tool-strip grouping. Tools are listed in this order; a divider renders
+ * before each id after the first, so the long strip reads in three short
+ * families (source material · style · finishing) instead of 15 equals.
+ */
+export const TOOL_DIVIDERS_BEFORE = new Set<string>(["media", "text", "cutout"]);
+
+/**
+ * The AI surfaces — one group in the editor navbar, so nothing language-driven
+ * is buried inside a panel any more. Each item shows exactly one surface in the
+ * left panel instead of stacking them.
+ */
+export const ASSISTANT_TOOLS: { id: ToolSection; label: string; icon: typeof Film }[] = [
+  { id: "assistant", label: "Assistant", icon: Sparkles },
+  { id: "edits", label: "Edits", icon: Wand2 },
+  { id: "clips", label: "Clips", icon: ImagePlus },
+  { id: "style", label: "Style", icon: SwatchBook },
+  { id: "brief", label: "Brief", icon: Clapperboard },
+];
+
+export const ASSISTANT_SECTIONS = new Set<string>(["assistant", "edits", "clips", "style", "brief"]);
 
 export default function Sidebar({
   active,

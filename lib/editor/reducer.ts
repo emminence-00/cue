@@ -8,8 +8,16 @@ import {
   type QSegment,
 } from "@/lib/quick";
 import type { QClip } from "@/lib/quick";
-import type { EditorAction, EditorCore, EditorElement, EditorState, Keyframe, Track } from "./types";
-import { defaultTracks, trackKindForElement } from "./types";
+import type {
+  AudioLayer,
+  EditorAction,
+  EditorCore,
+  EditorElement,
+  EditorState,
+  Keyframe,
+  Track,
+} from "./types";
+import { audioTrackId, defaultTracks, elementTrackId, trackKindForElement } from "./types";
 import { projectDuration } from "./duration";
 import { MIN_CLIP } from "./constants";
 import type { FilterPreset } from "./presets";
@@ -67,6 +75,23 @@ function normalizeCore(raw: EditorCore): EditorCore {
 /** Remove animation data that belongs to deleted targets. */
 function dropKeyframes(keyframes: Keyframe[], ids: Set<string>): Keyframe[] {
   return keyframes.filter((k) => !ids.has(k.targetId));
+}
+
+/**
+ * The current selection as a plain id list, whatever kind it is. Additive
+ * selection must start from whichever item is selected now — a clip, an
+ * element or an audio layer — or a shift-click on another kind silently
+ * throws the earlier selection away.
+ */
+function selectionIds(core: EditorCore): string[] {
+  if (core.multiSelectedIds.length) return core.multiSelectedIds;
+  const one = core.selectedId ?? core.selectedElementId ?? core.selectedAudioId;
+  return one ? [one] : [];
+}
+
+/** Add `id` to a multi-selection, or remove it when it is already there. */
+function toggleIn(ids: string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id];
 }
 
 /** Ripple edits shift overlays and audio that begin at or after an edit point. */
@@ -156,11 +181,16 @@ function applyCore(core: EditorCore, action: EditorAction): EditorCore {
       const id = uid("seg");
       const segments = [...core.segments];
       const index = action.beforeId ? segments.findIndex((s) => s.id === action.beforeId) : segments.length;
+      // Drags may ask for a short default length; it never exceeds the source.
+      const out =
+        action.duration == null
+          ? clip.duration
+          : clamp(action.duration, MIN_CLIP, clip.duration);
       segments.splice(index < 0 ? segments.length : index, 0, {
         id,
         clipId: clip.id,
         in: 0,
-        out: clip.duration,
+        out,
       });
       return { ...core, segments, selectedId: id, selectedElementId: null, selectedAudioId: null };
     }
@@ -193,16 +223,31 @@ function applyCore(core: EditorCore, action: EditorAction): EditorCore {
         multiSelectedIds: [],
       };
 
-    case "selectMany":
+    case "selectMany": {
+      const ids = action.ids;
+      const segmentId = ids.find((id) => core.segments.some((s) => s.id === id)) ?? null;
+      const elementId = ids.find((id) => core.elements.some((e) => e.id === id)) ?? null;
+      const audioId = ids.find((id) => core.audioLayers.some((a) => a.id === id)) ?? null;
       return {
         ...core,
-        selectedId: action.ids[0] ?? null,
-        selectedElementId: null,
-        selectedAudioId: null,
-        multiSelectedIds: action.ids,
+        selectedId: segmentId,
+        selectedElementId: elementId,
+        selectedAudioId: audioId,
+        multiSelectedIds: ids,
       };
+    }
 
-    case "selectElement":
+    case "selectElement": {
+      if (action.additive && action.id) {
+        const ids = toggleIn(selectionIds(core), action.id);
+        return {
+          ...core,
+          selectedElementId: action.id,
+          selectedId: null,
+          selectedAudioId: null,
+          multiSelectedIds: ids,
+        };
+      }
       return {
         ...core,
         selectedElementId: action.id,
@@ -210,8 +255,19 @@ function applyCore(core: EditorCore, action: EditorAction): EditorCore {
         selectedAudioId: null,
         multiSelectedIds: [],
       };
+    }
 
-    case "selectAudio":
+    case "selectAudio": {
+      if (action.additive && action.id) {
+        const ids = toggleIn(selectionIds(core), action.id);
+        return {
+          ...core,
+          selectedAudioId: action.id,
+          selectedId: null,
+          selectedElementId: null,
+          multiSelectedIds: ids,
+        };
+      }
       return {
         ...core,
         selectedAudioId: action.id,
@@ -219,6 +275,7 @@ function applyCore(core: EditorCore, action: EditorAction): EditorCore {
         selectedElementId: null,
         multiSelectedIds: [],
       };
+    }
 
     case "seek":
       return { ...core, playhead: clamp(action.time, 0, Math.max(0, total - 0.001)) };
@@ -636,36 +693,57 @@ function applyCore(core: EditorCore, action: EditorAction): EditorCore {
 
     case "removeTrack": {
       const track = core.tracks.find((t) => t.id === action.id);
-      if (!track || track.builtIn || track.kind === "main") return core;
-      const fallback = core.tracks.find((t) => t.kind === track.kind && t.builtIn && t.id !== track.id);
-      const elements = core.elements.map((e) =>
-        e.trackId === track.id ? { ...e, trackId: fallback?.id } : e,
-      );
-      const audioFallback = core.tracks.find((t) => t.kind === "audio" && t.builtIn && t.id !== track.id);
-      const audioLayers = core.audioLayers.map((a) =>
-        a.trackId === track.id
-          ? {
-              ...a,
-              trackId: audioFallback?.id,
-              lane: Number(audioFallback?.label.slice(1)) || a.lane,
-            }
-          : a,
-      );
+      // The main lane holds the sequence itself, so it can never be removed.
+      if (!track || track.kind === "main") return core;
+      const onTrack = (id: string | undefined) => id === action.id;
+
+      // Elements move to another lane of the same family; without one they go.
+      const elements: EditorElement[] = [];
+      const removedElementIds = new Set<string>();
+      for (const element of core.elements) {
+        if (!onTrack(elementTrackId(element, core.tracks))) {
+          elements.push(element);
+          continue;
+        }
+        const fallback = core.tracks.find(
+          (t) => t.id !== action.id && t.kind === trackKindForElement(element.kind),
+        );
+        if (fallback) elements.push({ ...element, trackId: fallback.id });
+        else removedElementIds.add(element.id);
+      }
+
+      // Audio layers behave the same, keeping their lane number in sync.
+      const audioLayers: AudioLayer[] = [];
+      const removedAudioIds = new Set<string>();
+      for (const layer of core.audioLayers) {
+        if (!onTrack(audioTrackId(layer, core.tracks))) {
+          audioLayers.push(layer);
+          continue;
+        }
+        const fallback = core.tracks.find((t) => t.kind === "audio" && t.id !== action.id);
+        if (fallback) {
+          audioLayers.push({
+            ...layer,
+            trackId: fallback.id,
+            lane: Number(fallback.label.slice(1)) || layer.lane,
+          });
+        } else {
+          removedAudioIds.add(layer.id);
+        }
+      }
+
+      const gone = new Set<string>([...removedElementIds, ...removedAudioIds]);
+      const stillThere = (id: string | null) => id !== null && !gone.has(id);
       return {
         ...core,
-        tracks: core.tracks.filter((t) => t.id !== track.id),
+        tracks: core.tracks.filter((t) => t.id !== action.id),
         elements,
         audioLayers,
-        selectedElementId: core.elements.some(
-          (e) => e.id === core.selectedElementId && e.trackId === track.id,
-        )
-          ? null
-          : core.selectedElementId,
-        selectedAudioId: core.audioLayers.some(
-          (a) => a.id === core.selectedAudioId && a.trackId === track.id,
-        )
-          ? null
-          : core.selectedAudioId,
+        keyframes: dropKeyframes(core.keyframes, gone),
+        selectedElementId: stillThere(core.selectedElementId) ? core.selectedElementId : null,
+        selectedAudioId: stillThere(core.selectedAudioId) ? core.selectedAudioId : null,
+        multiSelectedIds: core.multiSelectedIds.filter((id) => !gone.has(id)),
+        playhead: clamp(core.playhead, 0, Math.max(0, total - 0.001)),
       };
     }
 

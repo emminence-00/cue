@@ -4,6 +4,7 @@ import type { ClipEffect, Interpolation, KeyframeProperty, Transition, Transitio
 
 export type { FilterPreset, SegmentFX };
 export type { ClipEffect, Interpolation, KeyframeProperty, Transition, TransitionType };
+export type { CounterEffect, CounterFormat } from "./effects";
 export type { CutoutSettings, EraserStroke, EraserPoint, MaskShape } from "./cutout";
 export type { ColorGrade, HueChannel, WheelName } from "./color";
 export type { ReframeSettings, StabilizeSettings } from "./frameTools";
@@ -66,6 +67,66 @@ export function trackKindForElement(kind: ElementKind): "video" | "text" {
   return kind === "text" || kind === "caption" || kind === "sticker" ? "text" : "video";
 }
 
+/** Resolve the lane an element renders on; older edits may omit `trackId`. */
+export function elementTrackId(
+  element: Pick<EditorElement, "kind" | "trackId">,
+  tracks: Track[],
+): string | undefined {
+  if (element.trackId && tracks.some((t) => t.id === element.trackId)) return element.trackId;
+  return tracks.find((t) => t.kind === trackKindForElement(element.kind))?.id;
+}
+
+/** Resolve the lane an audio layer plays on; older edits may omit `trackId`. */
+export function audioTrackId(
+  layer: Pick<AudioLayer, "lane" | "trackId">,
+  tracks: Track[],
+): string | undefined {
+  if (layer.trackId && tracks.some((t) => t.id === layer.trackId)) return layer.trackId;
+  return (
+    tracks.find((t) => t.kind === "audio" && t.label === `A${layer.lane}`)?.id ??
+    tracks.find((t) => t.kind === "audio")?.id
+  );
+}
+
+const trackById = (tracks: Track[], id: string | undefined): Track | undefined =>
+  id ? tracks.find((t) => t.id === id) : undefined;
+
+/** A hidden element (or a hidden lane) never renders on the canvas or in exports. */
+export function isElementHidden(
+  element: Pick<EditorElement, "kind" | "trackId">,
+  tracks: Track[],
+): boolean {
+  return Boolean(trackById(tracks, elementTrackId(element, tracks))?.hidden);
+}
+
+/** A hidden audio layer (or a hidden lane) never plays in preview or in exports. */
+export function isAudioLayerHidden(
+  layer: Pick<AudioLayer, "trackId" | "lane">,
+  tracks: Track[],
+): boolean {
+  return Boolean(trackById(tracks, audioTrackId(layer, tracks))?.hidden);
+}
+
+/** A locked element (or a locked lane) refuses every edit — drag, trim, nudge, delete. */
+export function isElementLocked(
+  element: Pick<EditorElement, "kind" | "trackId" | "locked">,
+  tracks: Track[],
+): boolean {
+  return (
+    Boolean(element.locked) || Boolean(trackById(tracks, elementTrackId(element, tracks))?.locked)
+  );
+}
+
+/** A locked audio layer (or a locked lane) refuses every edit. */
+export function isAudioLayerLocked(
+  layer: Pick<AudioLayer, "trackId" | "lane" | "locked">,
+  tracks: Track[],
+): boolean {
+  return (
+    Boolean(layer.locked) || Boolean(trackById(tracks, audioTrackId(layer, tracks))?.locked)
+  );
+}
+
 /** A real element composited on top of the main sequence at a timeline position. */
 export interface EditorElement {
   id: string;
@@ -101,6 +162,11 @@ export interface EditorElement {
   blend?: import("./effects").BlendMode;
   mask?: string;
   effects?: ClipEffect[];
+  /**
+   * Number formatting for a keyframe counter on this element. Present when the
+   * element counts: the digits themselves live in "counter" keyframes.
+   */
+  counter?: import("./effects").CounterFormat;
   /** Chroma key / brush removal / shape mask applied to an image or video overlay. */
   cutout?: import("./cutout").CutoutSettings;
   /** Manual colour grade applied after the filter and effects stack. */
@@ -167,12 +233,13 @@ export type EditorAction =
   | { type: "updateClip"; id: string; patch: Partial<QClip> }
   | { type: "removeClip"; clipId: string }
   | { type: "addSegment"; clipId: string }
-  | { type: "insertSegment"; clipId: string; beforeId: string | null }
+  | { type: "insertSegment"; clipId: string; beforeId: string | null; duration?: number }
   | { type: "insertSegments"; clipIds: string[]; beforeId: string | null }
   | { type: "select"; id: string | null }
   | { type: "selectMany"; ids: string[] }
-  | { type: "selectElement"; id: string | null }
-  | { type: "selectAudio"; id: string | null }
+  /** `additive` keeps the current multi-selection and toggles `id` in or out of it. */
+  | { type: "selectElement"; id: string | null; additive?: boolean }
+  | { type: "selectAudio"; id: string | null; additive?: boolean }
   | { type: "seek"; time: number }
   | { type: "playing"; value: boolean }
   | { type: "aspect"; value: QAspect }

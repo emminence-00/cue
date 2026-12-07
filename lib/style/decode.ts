@@ -20,8 +20,24 @@ function hasPhrase(haystack: string, phrase: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${escapeRe(needle)}([^a-z0-9]|$)`).test(haystack);
 }
 
+/**
+ * A whole-cut creation request — "make a 5 minute video on Malala" — names a
+ * topic and/or a runtime. It assembles new media, so it belongs to the
+ * assistant's buildBrief path, never the style decoder.
+ */
+function isWholeCutRequest(prompt: string): boolean {
+  const hasCreate = /\b(make|create|build|generate|produce|shoot|assemble|write|design|storyboard)\b/i.test(prompt);
+  const hasMediaNoun = /\b(video|videos|film|films|movie|movies|documentary|doc|essay|montage|reel|reels)\b/i.test(prompt);
+  const hasTopic = /\b(on|about|covering|regarding|featuring)\b/i.test(prompt);
+  const hasRuntime = /\b\d+(?:\.\d+)?\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/i.test(prompt);
+  // An explicit style/look/edit word means the user is restyling what exists.
+  const hasStyleWord = /\b(style|look|vibe|aesthetic|edit|edits|restyle)\b/i.test(prompt);
+  return hasCreate && hasMediaNoun && (hasTopic || hasRuntime || !hasStyleWord);
+}
+
 /** Guard so the style decoder never swallows ordinary small edits. */
 export function looksLikeStyleRequest(prompt: string): boolean {
+  if (isWholeCutRequest(prompt)) return false;
   return (
     /\b(create|make|build|rebuild|do|apply|give|turn|style|restyle|convert|recreate|remake|like)\b/i.test(
       prompt,

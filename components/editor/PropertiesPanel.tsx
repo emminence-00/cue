@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useState } from "react";
 import {
   AlignCenter,
   AlignLeft,
@@ -7,6 +8,7 @@ import {
   Copy,
   Crop,
   Film,
+  Layers,
   Music2,
   PanelRight,
   Scissors,
@@ -16,6 +18,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { canvasPreset, canvasSize, fmtTime, type TimelineItem } from "@/lib/quick";
+import { projectDuration } from "@/lib/editor/duration";
 import { FILTERS, type FilterPreset } from "@/lib/editor/presets";
 import type {
   AudioLayer,
@@ -25,7 +28,7 @@ import type {
   SegmentFX,
 } from "@/lib/editor/types";
 import { IconButton, NumberRow, Section, Segmented, SliderRow } from "./ui";
-import { EffectsSection, KeyframesSection, TransitionSection, FlagsSection } from "./PropertiesExtras";
+import { EffectsSection, CounterSection, KeyframesSection, TransitionSection, FlagsSection } from "./PropertiesExtras";
 
 function frameLabel(core: EditorCore): string {
   const frame = canvasSize(core.aspect, core.customWidth, core.customHeight);
@@ -94,15 +97,32 @@ export default function PropertiesPanel({
   const element = core.elements.find((e) => e.id === core.selectedElementId) ?? null;
   const audio = core.audioLayers.find((a) => a.id === core.selectedAudioId) ?? null;
   const multi = core.multiSelectedIds.length > 1;
+  /** When on, clip adjustments apply to every clip on the main timeline —
+   *  the "edit the whole video together" switch. */
+  const [applyAll, setApplyAll] = useState(false);
+  const allSegments = core.segments.length > 1;
+  const patchClip = useCallback(
+    (patch: Partial<SegmentFX>) => {
+      if (!applyAll || !allSegments) {
+        onSegmentFX(patch);
+        return;
+      }
+      onAction({
+        type: "batch",
+        actions: core.segments.map((s) => ({ type: "segmentFX" as const, id: s.id, patch })),
+      });
+    },
+    [applyAll, allSegments, core.segments, onAction, onSegmentFX],
+  );
 
   let body: React.ReactNode;
   if (multi) {
     body = (
       <div className="p-3">
         <div className="border border-line bg-surface p-3">
-          <p className="text-[13px] font-semibold">{core.multiSelectedIds.length} clips selected</p>
+          <p className="text-[13px] font-semibold">{core.multiSelectedIds.length} layers selected</p>
           <p className="mt-1 text-[11px] leading-relaxed text-secondary">
-            Delete removes every selected clip. Click one to edit its properties.
+            Delete removes every selected clip, element and audio layer. Click one to edit its properties.
           </p>
           <button type="button" className="btn btn-outline mt-3 w-full !text-danger" onClick={onDelete}>
             <Trash2 size={12} /> Delete selection
@@ -114,6 +134,19 @@ export default function PropertiesPanel({
     const fx = segment.fx ?? {};
     body = (
       <>
+        {allSegments && (
+          <div className="border-b border-line px-3 py-2">
+            <button
+              type="button"
+              className={`chip w-full !justify-center !text-[10px] ${applyAll ? "!border-ink !text-ink" : ""}`}
+              aria-pressed={applyAll}
+              onClick={() => setApplyAll((current) => !current)}
+              title="Apply filter, grade, transform, audio and fade changes to every clip on the timeline"
+            >
+              <Layers size={11} /> {applyAll ? "Editing all clips" : "Edit this clip only"}
+            </button>
+          </div>
+        )}
         <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
           <span className="flex h-7 w-7 items-center justify-center border border-line bg-surface">
             <Film size={13} />
@@ -130,13 +163,13 @@ export default function PropertiesPanel({
 
         <Section title="Transform" defaultOpen>
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
-            <NumberRow label="X" value={fx.x ?? 0} min={-0.8} max={0.8} step={0.05} onChange={(v) => onSegmentFX({ x: v })} />
-            <NumberRow label="Y" value={fx.y ?? 0} min={-0.8} max={0.8} step={0.05} onChange={(v) => onSegmentFX({ y: v })} />
+            <NumberRow label="X" value={fx.x ?? 0} min={-0.8} max={0.8} step={0.05} onChange={(v) => patchClip({ x: v })} />
+            <NumberRow label="Y" value={fx.y ?? 0} min={-0.8} max={0.8} step={0.05} onChange={(v) => patchClip({ y: v })} />
           </div>
-          <SliderRow label="Scale" value={fx.scale ?? 1} min={0.2} max={3} step={0.01} display={pct(fx.scale ?? 1)} onChange={(v) => onSegmentFX({ scale: v })} />
-          <SliderRow label="Rotation" value={fx.rotation ?? 0} min={-180} max={180} step={1} display={`${Math.round(fx.rotation ?? 0)}°`} onChange={(v) => onSegmentFX({ rotation: v })} />
-          <SliderRow label="Opacity" value={fx.opacity ?? 1} min={0} max={1} step={0.01} display={pct(fx.opacity ?? 1)} onChange={(v) => onSegmentFX({ opacity: v })} />
-          <SliderRow label="Crop" value={fx.crop ?? 1} min={0.5} max={1} step={0.01} display={pct(fx.crop ?? 1)} onChange={(v) => onSegmentFX({ crop: v })} />
+          <SliderRow label="Scale" value={fx.scale ?? 1} min={0.2} max={8} step={0.01} display={pct(fx.scale ?? 1)} onChange={(v) => patchClip({ scale: v })} />
+          <SliderRow label="Rotation" value={fx.rotation ?? 0} min={-180} max={180} step={1} display={`${Math.round(fx.rotation ?? 0)}°`} onChange={(v) => patchClip({ rotation: v })} />
+          <SliderRow label="Opacity" value={fx.opacity ?? 1} min={0} max={1} step={0.01} display={pct(fx.opacity ?? 1)} onChange={(v) => patchClip({ opacity: v })} />
+          <SliderRow label="Crop" value={fx.crop ?? 1} min={0.5} max={1} step={0.01} display={pct(fx.crop ?? 1)} onChange={(v) => patchClip({ crop: v })} />
         </Section>
 
         <Section title="Timing" defaultOpen>
@@ -147,7 +180,7 @@ export default function PropertiesPanel({
             max={4}
             step={0.05}
             display={`${(fx.speed ?? 1).toFixed(2)}×`}
-            onChange={(v) => onSegmentFX({ speed: v })}
+            onChange={(v) => patchClip({ speed: v })}
           />
           <div className="grid grid-cols-2 gap-x-3 gap-y-2">
             <NumberRow label="In" value={segment.in} min={0} max={clipDuration} step={0.05} suffix="s" onChange={(v) => onTrimSegment({ in: v })} />
@@ -160,16 +193,16 @@ export default function PropertiesPanel({
             type="button"
             className={`chip w-full !justify-center ${fx.freeze ? "!border-ink !text-ink" : ""}`}
             aria-pressed={Boolean(fx.freeze)}
-            onClick={() => onSegmentFX({ freeze: !fx.freeze })}
+            onClick={() => patchClip({ freeze: !fx.freeze })}
           >
             <Snowflake size={12} /> Freeze frame {fx.freeze ? "on" : "off"}
           </button>
         </Section>
 
         <Section title="Audio & fades" defaultOpen={core.clips.find((c) => c.id === segment.clipId)?.kind !== "image"}>
-          <SliderRow label="Volume" value={fx.volume ?? 1} min={0} max={1} step={0.01} display={pct(fx.volume ?? 1)} onChange={(v) => onSegmentFX({ volume: v })} />
-          <SliderRow label="Fade in" value={fx.fadeIn ?? 0} min={0} max={2} step={0.05} display={`${(fx.fadeIn ?? 0).toFixed(2)}s`} onChange={(v) => onSegmentFX({ fadeIn: v })} />
-          <SliderRow label="Fade out" value={fx.fadeOut ?? 0} min={0} max={2} step={0.05} display={`${(fx.fadeOut ?? 0).toFixed(2)}s`} onChange={(v) => onSegmentFX({ fadeOut: v })} />
+          <SliderRow label="Volume" value={fx.volume ?? 1} min={0} max={1} step={0.01} display={pct(fx.volume ?? 1)} onChange={(v) => patchClip({ volume: v })} />
+          <SliderRow label="Fade in" value={fx.fadeIn ?? 0} min={0} max={2} step={0.05} display={`${(fx.fadeIn ?? 0).toFixed(2)}s`} onChange={(v) => patchClip({ fadeIn: v })} />
+          <SliderRow label="Fade out" value={fx.fadeOut ?? 0} min={0} max={2} step={0.05} display={`${(fx.fadeOut ?? 0).toFixed(2)}s`} onChange={(v) => patchClip({ fadeOut: v })} />
         </Section>
 
         <Section title="Filter" defaultOpen={false}>
@@ -178,7 +211,7 @@ export default function PropertiesPanel({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => onSegmentFX({ filter: f.id })}
+                onClick={() => patchClip({ filter: f.id })}
                 aria-pressed={(fx.filter ?? "none") === f.id}
                 className={`chip !justify-start ${(fx.filter ?? "none") === f.id ? "!border-ink !text-ink" : ""}`}
               >
@@ -313,7 +346,7 @@ export default function PropertiesPanel({
         <Section title="Transform" defaultOpen>
           <SliderRow label="Position X" value={element.x} min={0} max={1} step={0.005} display={pct(element.x)} onChange={(v) => onElementPatch({ x: v })} />
           <SliderRow label="Position Y" value={element.y} min={0} max={1} step={0.005} display={pct(element.y)} onChange={(v) => onElementPatch({ y: v })} />
-          <SliderRow label="Scale" value={element.scale} min={0.2} max={3} step={0.01} display={pct(element.scale)} onChange={(v) => onElementPatch({ scale: v })} />
+          <SliderRow label="Scale" value={element.scale} min={0.2} max={8} step={0.01} display={pct(element.scale)} onChange={(v) => onElementPatch({ scale: v })} />
           <SliderRow label="Rotation" value={element.rotation} min={-180} max={180} step={1} display={`${Math.round(element.rotation)}°`} onChange={(v) => onElementPatch({ rotation: v })} />
           <SliderRow label="Opacity" value={element.opacity} min={0} max={1} step={0.01} display={pct(element.opacity)} onChange={(v) => onElementPatch({ opacity: v })} />
           <div>
@@ -357,6 +390,15 @@ export default function PropertiesPanel({
         </Section>
 
         <EffectsSection targetId={element.id} effects={element.effects} onAction={onAction} />
+        {(isText && element.kind !== "sticker") && (
+          <CounterSection
+            element={element}
+            keyframes={core.keyframes}
+            playhead={core.playhead}
+            duration={projectDuration(core)}
+            onAction={onAction}
+          />
+        )}
         <KeyframesSection
           targetId={element.id}
           keyframes={core.keyframes}
@@ -518,7 +560,7 @@ export default function PropertiesPanel({
       <div className="editor-scroll min-h-0 flex-1 overflow-y-auto">{body}</div>
       <div className="flex shrink-0 items-center justify-between border-t border-line px-3 py-1.5 font-mono text-[10px] text-secondary">
         <span>Space play · S split</span>
-        <span>Del remove</span>
+        <span>Del / ⌫ remove</span>
       </div>
     </aside>
   );

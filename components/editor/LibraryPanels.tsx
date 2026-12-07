@@ -290,7 +290,7 @@ function MediaTile({
       <img
         src={clip.thumb || clip.url}
         alt=""
-        className="h-full w-full object-cover"
+        className="media-thumb h-full w-full object-cover"
         draggable={false}
       />
     ) : clip.kind === "audio" ? (
@@ -567,7 +567,7 @@ export function LookToolsPanel({
     onAction({
       type: "addTransition",
       transition: transition
-        ? { ...transition, type, duration: fadeSeconds }
+        ? { ...transition, type, duration: fadeSeconds, enabled: true }
         : {
             id: uid("tr"),
             fromId: segmentIndex > 0 ? core.segments[segmentIndex - 1].id : null,

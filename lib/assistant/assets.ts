@@ -4,17 +4,67 @@
  */
 import type { AssetKind } from "@/lib/assets";
 import type { EditorCore } from "@/lib/editor/types";
-import type { AssetDescriptor, AssetIntent, AssistantCommand, AssetCandidate, TimelineSnapshot } from "./types";
+import {
+  AUTO_COMMAND_TYPES,
+  type AssetDescriptor,
+  type AssetIntent,
+  type AssistantCommand,
+  type AssetCandidate,
+  type TimelineSnapshot,
+} from "./types";
 
 const MEDIA_WORDS: { kind: AssetKind; pattern: RegExp }[] = [
   { kind: "audio", pattern: /\b(music|song|track|audio|sound\s*effect|sfx|soundtrack|voice\s*over|ambience|beat)\b/i },
   { kind: "sticker", pattern: /\b(sticker|emoji|gif|animated\s*sticker)\b/i },
   { kind: "image", pattern: /\b(photo|image|picture|still|backdrop|image\s*overlay|thumbnail)\b/i },
-  { kind: "video", pattern: /\b(video|footage|shot|shots|clip|clips|b-roll|broll|background|stock)\b/i },
+  { kind: "video", pattern: /\b(video|videos|footage|shot|shots|clip|clips|b-roll|broll|background|stock|film|films|movie|movies|documentary|doc|reel|reels|montage|slideshow)\b/i },
 ];
 
-const ASK_ACTION = /\b(add|insert|place|put|overlay|find|search|get|grab|fetch|download|bring\s+in|drop\s+in|need|want|use)\b/i;
+const ASK_ACTION = /\b(add|insert|place|put|overlay|find|search|get|grab|fetch|download|bring\s+in|drop\s+in|need|want|use|make|create|build|generate|produce|shoot|assemble|compile|write|design|storyboard)\b/i;
 const EXISTING_REF = /\b(clip|segment|track|element)\s*#?\d+\b|\b(this|that|selected|current|it)\b/i;
+
+/**
+ * Creation scaffolding: "make me a 5 minute video on X" is a request to
+ * assemble media about X, not an edit to what already exists. The verbs and
+ * filler words around them carry no search value — only the topic does.
+ */
+const CREATION_VERB = /^\s*(?:please\s+)?(?:can|could|would)\s+you\s+/i;
+const CREATE = /^\s*(?:make|create|build|generate|produce|shoot|assemble|compile|write|design|storyboard|cut)\s+(?:me\s+|us\s+)?(?:a|an|the|some|new|one)?\s*/i;
+const DURATION = /^[\d.:]+\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b\s*/i;
+const MEDIA_NOUN = /^(?:short|long|full|quick|full-length|feature|mini|micro)?\s*(?:video|videos|film|films|movie|movies|edit|edits|documentary|doc|essay|montage|reel|reels|clip|clips|piece|sequence|storyboard|animation|motion graphic|slideshow|video essay|video montage|video edit|video documentary)\b\s*/i;
+const TOPIC_PREP = /^(?:on|about|of|for|covering|regarding|re|featuring|with|showcasing|explaining)\s+(?:a|an|the|some)?\s*/i;
+const ARTICLES = /^(?:a|an|the|some)\s+/i;
+
+/** Nouns that mark a request as one for assembled media about a subject. */
+const SUBJECT_MEDIA_NOUN = /\b(video|videos|footage|film|films|movie|movies|documentary|doc|reel|reels|montage|slideshow|edit|edits|essay|clip|clips)\b/i;
+
+/**
+ * The subject of a creation request: "make a 5 minute video on Malala
+ * Yousufzai" -> "Malala Yousufzai". Returns null when the request is not a
+ * creation request or no topic can be isolated.
+ */
+export function topicQueryFromText(text: string): string | null {
+  if (!SUBJECT_MEDIA_NOUN.test(text)) return null;
+  let query = text
+    .trim()
+    .replace(/[“”"'`]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/[?!.,;:]+\s*$/, "");
+
+  if (!/\b(make|create|build|generate|produce|shoot|assemble|compile|write|design|storyboard)\b/i.test(query)) {
+    return null;
+  }
+  query = query.replace(CREATION_VERB, "").replace(CREATE, "");
+  // Peel durations ("5 minute", "90 seconds") before and after the media noun.
+  for (let i = 0; i < 4; i += 1) {
+    const before = query;
+    query = query.replace(DURATION, "").replace(MEDIA_NOUN, "").replace(TOPIC_PREP, "").replace(ARTICLES, "");
+    if (before === query) break;
+  }
+  query = query.trim();
+  if (query.length < 3) return null;
+  return query.slice(0, 80);
+}
 
 export function assetKindFromText(text: string): AssetKind | null {
   return MEDIA_WORDS.find((entry) => entry.pattern.test(text))?.kind ?? null;
@@ -37,7 +87,13 @@ export function mightNeedAssets(prompt: string): boolean {
 
 /** Pull a usable stock search phrase out of a natural-language request. */
 export function assetQueryFromText(text: string): string {
+  // "make a 5 minute video on Malala" searches for Malala, not for the verb.
+  const topic = topicQueryFromText(text);
+  if (topic) return topic;
+
   let query = text
+    // Durations ("5 minute", "90 seconds") never belong in a search query.
+    .replace(/\b\d+(?:\.\d+)?\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/gi, " ")
     .replace(/^\s*(?:please\s+)?(?:can|could|would)\s+you\s+/i, "")
     .replace(/^\s*(?:i\s+(?:want|need)\s+(?:to\s+)?)/i, "")
     .replace(/^\s*(?:add|insert|place|put|overlay|find|search\s+for?|get|grab|fetch|download|bring\s+in|drop\s+in|use|need|want)\s+/i, "")
@@ -156,3 +212,47 @@ export function validAssetCommands(
 /** How many asset searches a single request may schedule. */
 export const MAX_ASSET_INTENTS = 2;
 export const MAX_ASSET_CANDIDATES = 8;
+
+/**
+ * Commands the browser resolves by working on the real media (stock imports,
+ * link imports, briefs and the auto-edit tools). The server can only check
+ * their shape.
+ */
+export function isDeferredCommand(cmd: unknown): boolean {
+  const type = (cmd as { type?: unknown } | null)?.type;
+  return (
+    type === "useAsset" ||
+    type === "buildBrief" ||
+    type === "importClip" ||
+    (typeof type === "string" && (AUTO_COMMAND_TYPES as readonly string[]).includes(type))
+  );
+}
+
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const bounded = (value: unknown, min: number, max: number) => finite(value) && value >= min && value <= max;
+
+/** Shape-check the auto commands before they reach the browser. */
+export function validDeferredCommand(cmd: AssistantCommand): boolean {
+  switch (cmd.type) {
+    case "importClip": {
+      if (!cmd.url || typeof cmd.url !== "string") return false;
+      // Only the two platforms the resolver can actually serve.
+      if (!/^https?:\/\/(?:www\.|m\.|vm\.)?(?:youtube\.com|youtu\.be|tiktok\.com)\//i.test(cmd.url)) return false;
+      if (cmd.at !== undefined && !finite(cmd.at)) return false;
+      return true;
+    }
+    case "autoCut":
+      if (cmd.sensitivity !== undefined && !bounded(cmd.sensitivity, 0, 1)) return false;
+      if (cmd.minSilence !== undefined && (!finite(cmd.minSilence) || cmd.minSilence < 0.2)) return false;
+      return true;
+    case "splitScenes":
+    case "cutOnBeats":
+      return true;
+    case "highlights":
+      return cmd.runtime === undefined || bounded(cmd.runtime, 5, 600);
+    case "duckMusic":
+      return cmd.amount === undefined || bounded(cmd.amount, 0.2, 0.95);
+    default:
+      return false;
+  }
+}

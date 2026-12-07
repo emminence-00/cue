@@ -2,7 +2,6 @@
 
 import {
   AlertCircle,
-  Check,
   Download,
   Film,
   Link2,
@@ -11,7 +10,6 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
-import { QUICK_EDITS } from "@/lib/reference/quickEdits";
 import type { EditorCore } from "@/lib/editor/types";
 import type { ReferenceStudio } from "@/lib/reference/studio";
 
@@ -31,6 +29,10 @@ export default function ReferencePanel({
     setUrl,
     meta,
     profile,
+    replay,
+    replayOptions,
+    setReplayOptions,
+    replayNow,
     interpretation,
     options,
     setOptions,
@@ -44,14 +46,8 @@ export default function ReferencePanel({
     decodeLink,
     pickFile,
     rebuild,
-    quick,
     reset,
-    stylePrompt,
-    setStylePrompt,
     decodedStyle,
-    styleBusy,
-    styleError,
-    decodePrompt,
     applyDecodedStyle,
   } = studio;
 
@@ -60,78 +56,24 @@ export default function ReferencePanel({
       <div className="border-b border-line px-3 py-3">
         <div className="flex items-center gap-2">
           <Sparkles size={14} />
-          <p className="text-[12px] font-semibold">AI Editor</p>
+          <p className="text-[12px] font-semibold">Style & reference</p>
         </div>
         <p className="mt-1.5 text-[11px] leading-[1.5] text-secondary">
-          Describe a style — a creator, a platform, a mood. Cue decodes its cut rhythm, captions and
-          grade, then rebuilds on your footage.
+          Describe a style in the composer above — “beluga edit”, “hype short”, “cinematic vlog” — or copy
+          a reference video's cut with a link or file below.
+        </p>
+        <p className="mt-1.5 flex items-center gap-1 text-[10px] text-secondary">
+          {aiConfigured ? (
+            <>
+              <Download size={10} className="shrink-0" /> AI interpretation enabled
+            </>
+          ) : (
+            "Local analysis works without a key. Add a provider in Settings for the AI style read."
+          )}
         </p>
       </div>
 
       <div className="space-y-3 px-3 py-3">
-        {/* Language is the primary input: describe a style, decode it, apply it. */}
-        <div className="border border-line bg-surface p-2.5">
-          <label className="label !mb-1.5" htmlFor="style-prompt">Describe a style or paste a link</label>
-          <textarea
-            id="style-prompt"
-            value={stylePrompt}
-            onChange={(event) => setStylePrompt(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                void decodePrompt();
-              }
-            }}
-            rows={2}
-            placeholder="create a beluga discord edit, or paste a YouTube short link"
-            className="field !min-h-[52px] !text-[11px]"
-            disabled={styleBusy || busy}
-          />
-          <button
-            type="button"
-            className="btn btn-primary mt-2 w-full"
-            onClick={() => void decodePrompt()}
-            disabled={styleBusy || busy || !stylePrompt.trim()}
-          >
-            {styleBusy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-            {styleBusy ? "Decoding…" : "Decode and apply"}
-          </button>
-
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {[
-              { label: "Beluga · Discord", prompt: "create a beluga discord edit" },
-              { label: "Hype Short", prompt: "make a hype short" },
-              { label: "Cinematic Vlog", prompt: "cinematic vlog style" },
-              { label: "True Crime", prompt: "true crime style" },
-              { label: "Lo-fi Loop", prompt: "lofi loop style" },
-            ].map((example) => (
-              <button
-                key={example.label}
-                type="button"
-                className="chip !text-[9px] hover:!border-ink hover:!text-ink"
-                onClick={() => {
-                  setStylePrompt(example.prompt);
-                  void decodePrompt(example.prompt);
-                }}
-                disabled={styleBusy || busy}
-              >
-                {example.label}
-              </button>
-            ))}
-          </div>
-
-          {styleError && (
-            <p className="mt-2 border border-danger/20 bg-danger/5 px-2 py-1.5 text-[10px] leading-snug text-danger">
-              {styleError}
-            </p>
-          )}
-          {!styleError && !decodedStyle && (
-            <p className="mt-2 text-[10px] leading-snug text-secondary">
-              Tip: paste a YouTube link and Cue will read its storyboard frames to copy the cut rhythm, then rebuild it on your clips.
-            </p>
-          )}
-        </div>
-
         {decodedStyle && (
           <div className="border border-line bg-surface">
             <div className="flex items-start gap-2 border-b border-line px-2.5 py-2">
@@ -249,9 +191,9 @@ export default function ReferencePanel({
           }`}
         >
           <Upload size={16} className="text-secondary" />
-          <p className="text-[11px] font-medium">Drop the reference video</p>
+          <p className="text-[11px] font-medium">Drop a reference video</p>
           <p className="text-[10px] leading-snug text-secondary">
-            Private fallback when a platform blocks link playback
+            Decodes its edit locally, then imports it for an exact replay
           </p>
           <input
             ref={fileRef}
@@ -394,32 +336,94 @@ export default function ReferencePanel({
           </>
         )}
 
-        <div className="border-t border-line pt-3">
-          <p className="label !mb-2">Quick AI edits</p>
-          <div className="grid grid-cols-2 gap-1.5">
-            {QUICK_EDITS.map((edit) => (
+        {replay && (
+          <div className="border border-line bg-surface">
+            <div className="flex items-start gap-2 border-b border-line px-2.5 py-2">
+              <Film size={13} className="mt-px shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold">Exact replay</p>
+                <p className="mt-0.5 text-[10px] leading-snug text-secondary">
+                  The reference file becomes the timeline source, so its grade, effects and overlays
+                  stay in the original frames.
+                </p>
+              </div>
+              <span className="shrink-0 font-mono text-[9px] text-secondary">
+                {Math.round(replay.confidence * 100)}%
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-2 gap-y-1 px-2.5 py-2 font-mono text-[10px] text-secondary">
+              <span>DUR {replay.source.duration.toFixed(1)}s</span>
+              <span>SHOTS {replay.shots.length}</span>
+              <span>BPM {replay.beats.bpm || "—"}</span>
+              <span>BEATS {replay.beats.times.length}</span>
+              <span>FRAME {replay.source.width}×{replay.source.height}</span>
+              <span>RHYTHM {replay.beats.source.toUpperCase()}</span>
+            </div>
+
+            {replay.global.effects.length > 0 && (
+              <div className="flex flex-wrap gap-1 px-2.5">
+                {replay.global.effects.map((effect) => (
+                  <span key={effect.type} className="chip !text-[9px]" title={effect.note}>
+                    {effect.type} {Math.round(effect.intensity * 100)}%
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {replay.overlays.length > 0 && (
+              <p className="px-2.5 pt-2 text-[10px] leading-snug text-secondary">
+                Overlay regions: {replay.overlays.map((overlay) => overlay.kind).join(", ")}
+              </p>
+            )}
+
+            <div className="space-y-1 px-2.5 py-2">
+              <p className="label">Replay structure</p>
+              {(
+                [
+                  ["matchShots", "Split at decoded shots"],
+                  ["matchTransitions", "Record decoded transitions (inactive)"],
+                  ["matchBeats", "Add beat markers"],
+                  ["matchOverlays", "Add editable overlay slots (hidden)"],
+                  ["reapplyLook", "Re-apply decoded look (breaks fidelity)"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex cursor-pointer items-center gap-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={replayOptions[key]}
+                    onChange={(event) =>
+                      setReplayOptions((prev) => ({ ...prev, [key]: event.target.checked }))
+                    }
+                    className="h-3 w-3 accent-black"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+
+            <div className="border-t border-line p-2.5">
               <button
-                key={edit.id}
                 type="button"
-                title={edit.detail}
-                onClick={() => quick(edit.id)}
-                className="btn btn-outline btn-xs justify-start !px-2 text-[10px]"
+                onClick={replayNow}
+                disabled={busy}
+                className="btn btn-primary w-full"
               >
-                <Check size={11} /> {edit.label}
+                <Film size={13} /> Replay reference exactly
               </button>
-            ))}
+              <p className="mt-1.5 text-[10px] leading-snug text-secondary">
+                Imported as editable media that stays on your device. Preview shows original frames;
+                the MP4 export is re-encoded by the browser.
+              </p>
+            </div>
+
+            <ul className="border-t border-line px-2.5 py-2 text-[10px] leading-snug text-secondary">
+              {replay.notes.map((note) => (
+                <li key={note} className="mt-1 first:mt-0">· {note}</li>
+              ))}
+            </ul>
           </div>
-          {!aiConfigured && (
-            <p className="mt-2 text-[10px] leading-snug text-secondary">
-              Local analysis works without a key. Add a provider in Settings for the AI style read.
-            </p>
-          )}
-          {aiConfigured && (
-            <p className="mt-2 flex items-center gap-1 text-[10px] text-secondary">
-              <Download size={10} /> AI interpretation enabled
-            </p>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );

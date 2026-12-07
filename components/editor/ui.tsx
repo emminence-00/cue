@@ -202,14 +202,16 @@ export function Segmented<T extends string>({
   value,
   onChange,
   label,
+  className = "",
 }: {
   options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   label: string;
+  className?: string;
 }) {
   return (
-    <div className="segmented" role="group" aria-label={label}>
+    <div className={`segmented ${className}`} role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.value}

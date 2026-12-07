@@ -17,6 +17,12 @@ const isolationHeaders = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // The dev-tools badge sits over the timeline status bar; this is a design
+  // surface, so it stays off in development too.
+  devIndicators: false,
+  // The yt-dlp wrapper resolves its binary with __dirname, so it has to be
+  // required from node_modules at runtime instead of being bundled.
+  serverExternalPackages: ["youtube-dl-exec"],
   headers() {
     return multithread ? [{ source: "/:path*", headers: isolationHeaders }] : [];
   },

@@ -5,6 +5,7 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  FileText,
   ImagePlus,
   KeyRound,
   LockKeyhole,
@@ -26,14 +27,16 @@ import {
   type ImageSize,
 } from "@/lib/cloudMedia";
 import { Section, SliderRow } from "./ui";
+import { describeMedia } from "@/lib/media/describe";
 
 interface Keys {
   removebg: string;
   stability: string;
   openai: string;
+  gemini: string;
 }
 
-const EMPTY_KEYS: Keys = { removebg: "", stability: "", openai: "" };
+const EMPTY_KEYS: Keys = { removebg: "", stability: "", openai: "", gemini: "" };
 
 function KeyField({
   label,
@@ -81,12 +84,14 @@ export default function AIMediaPanel({
   core,
   getFrame,
   onImport,
+  onDescribe,
   onNotice,
   onError,
 }: {
   core: EditorCore;
   getFrame: () => HTMLCanvasElement | null;
   onImport: (result: CloudMediaResult) => Promise<void>;
+  onDescribe: (clipId: string, description: string | null) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -96,8 +101,11 @@ export default function AIMediaPanel({
   const [padding, setPadding] = useState(0.2);
   const [busy, setBusy] = useState<CloudToolId | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [describing, setDescribing] = useState(false);
+  const describeAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => describeAbortRef.current?.abort(), []);
 
   const segment = core.segments.find((s) => s.id === core.selectedId) ?? null;
   const clip = core.clips.find((c) => c.id === segment?.clipId) ?? null;
@@ -141,6 +149,32 @@ export default function AIMediaPanel({
   const busyLabel = busy
     ? { removeBg: "Removing background…", upscale: "Upscaling…", generate: "Generating…", outpaint: "Extending image…" }[busy]
     : null;
+
+  const describeClip = useCallback(async () => {
+    if (!clip || describing) return;
+    const controller = new AbortController();
+    describeAbortRef.current = controller;
+    setDescribing(true);
+    onError("");
+    try {
+      const blob = await sourceBlob();
+      const result = await describeMedia({
+        blob,
+        apiKey: keys.gemini,
+        clipName: clip.name,
+        kind: clip.kind === "video" ? "video" : "image",
+        signal: controller.signal,
+      });
+      onDescribe(clip.id, result.description);
+      onNotice("Clip described. The assistant can now use this in context.");
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      onError(cause instanceof Error ? cause.message : "Could not describe that clip.");
+    } finally {
+      if (describeAbortRef.current === controller) describeAbortRef.current = null;
+      setDescribing(false);
+    }
+  }, [clip, describing, keys.gemini, onDescribe, onError, onNotice, sourceBlob]);
 
   return (
     <div className="editor-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -193,11 +227,17 @@ export default function AIMediaPanel({
           hint="Used for image generation and outpainting."
           onChange={(openai) => setKeys((current) => ({ ...current, openai }))}
         />
+        <KeyField
+          label="Google Gemini"
+          value={keys.gemini}
+          hint="Used to describe a clip, so the assistant knows what it shows."
+          onChange={(gemini) => setKeys((current) => ({ ...current, gemini }))}
+        />
         <button
           type="button"
           className="btn btn-outline w-full !text-[10px]"
           onClick={() => setKeys(EMPTY_KEYS)}
-          disabled={!keys.removebg && !keys.stability && !keys.openai}
+          disabled={!keys.removebg && !keys.stability && !keys.openai && !keys.gemini}
         >
           Clear keys from memory
         </button>
@@ -224,6 +264,48 @@ export default function AIMediaPanel({
           <WandSparkles size={12} /> Remove background
         </button>
         {!keys.removebg.trim() && <p className="text-[10px] text-secondary">Add a remove.bg key to enable.</p>}
+      </Section>
+
+      <Section title="Describe clip" defaultOpen>
+        <p className="text-[10px] leading-relaxed text-secondary">
+          Sends the selected image, or the current preview frame for video, to Google Gemini. The reply is one plain
+          sentence stored on the clip, so the assistant knows what the media shows when you ask for edits. Video is
+          described from the frame at the playhead only.
+        </p>
+        <button
+          type="button"
+          className="btn btn-outline w-full !text-[10px]"
+          disabled={!hasSource || Boolean(busy) || describing || !keys.gemini.trim()}
+          onClick={() => void describeClip()}
+        >
+          <FileText size={12} /> {clip?.description ? "Describe again" : "Describe selected clip"}
+        </button>
+        {describing && (
+          <p className="text-[10px] text-secondary" role="status" aria-live="polite">
+            Reading the frame…
+            <button
+              type="button"
+              className="btn btn-outline btn-xs ml-2 !px-1.5"
+              onClick={() => describeAbortRef.current?.abort()}
+            >
+              Cancel
+            </button>
+          </p>
+        )}
+        {!hasSource && <p className="text-[10px] text-secondary">Select a video or image clip to describe.</p>}
+        {hasSource && !keys.gemini.trim() && <p className="text-[10px] text-secondary">Add a Gemini key to enable.</p>}
+        {clip?.description && (
+          <div className="border border-line bg-viewer px-2 py-1.5">
+            <p className="text-[10px] leading-relaxed text-ink">{clip.description}</p>
+            <button
+              type="button"
+              className="btn btn-outline btn-xs mt-1.5 !px-1.5 !text-[10px]"
+              onClick={() => onDescribe(clip.id, null)}
+            >
+              Clear description
+            </button>
+          </div>
+        )}
       </Section>
 
       <Section title="Upscale 4×" defaultOpen>
