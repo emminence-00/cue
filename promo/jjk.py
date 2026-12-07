@@ -1,589 +1,1117 @@
 #!/usr/bin/env python3
-"""Cue / "cursed cut" promo — a JJK-flavoured motion-graphics edit.
+"""Cue promo — a JJK-styled cut that shows the editor doing real work.
 
-The point of this clip is to prove Cue can *make an edit*, not just take
-screenshots. So the spine is hand-built motion graphics in the JJK visual
-language (blood moon, cursed sigils, black-flash impacts, speed lines,
-displaced type) and the product is cut into it as feature beats.
+Visuals: character renders (AniList / JJK Wiki), hand-built motion graphics.
+Product: real screenshots of a live Cue session. The camera auto-fits the exact
+panel a beat is talking about, so the highlight always lands on the UI.
 
-Everything is drawn with PIL and piped to ffmpeg.
-
-    python3 promo/jjk.py                 # render promo/jjk-edit.mp4
-    python3 promo/jjk.py --preview 10    # dump 10 stills across the cut
+    python3 promo/jjk.py              # encode promo/jjk-edit.mp4
+    python3 promo/jjk.py --preview 12 # dump stills, no encode
 """
+
 import math
+import os
 import random
 import subprocess
 import sys
-from pathlib import Path
+import wave
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-ROOT = Path(__file__).resolve().parent.parent
-PROMO = ROOT / "promo"
-SHOTS = PROMO / "shots"
-MUSIC = PROMO / "audio" / "holst-mars.ogg"
-OUT = PROMO / "jjk-edit.mp4"
-FD = ROOT / "node_modules" / "geist" / "dist" / "fonts"
-
+ROOT = os.path.dirname(os.path.abspath(__file__))
 W, H = 1920, 1080
 FPS = 30
+TOTAL = 29.4
+NFRAMES = int(round(TOTAL * FPS))
 
-SANS_P = FD / "geist-sans" / "Geist-Regular.ttf"
-SEMI_P = FD / "geist-sans" / "Geist-SemiBold.ttf"
-BOLD_P = FD / "geist-sans" / "Geist-Bold.ttf"
-MONO_P = FD / "geist-mono" / "GeistMono-Regular.ttf"
-KANJI_P = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+# Music grid — "Monkeys Spinning Monkeys" (Kevin MacLeod, CC BY) at 143.65 BPM.
+# The bed starts at the beat that lands on OFFSET, so every cut is on the grid.
+# MUSIC_START chosen so every feature cut lands on a detected onset (max 0.105s off).
+BPM = 143.65
+BEAT = 60.0 / BPM
+OFFSET = 0.79
+MUSIC_START = 88.460
 
-INK = (238, 238, 240)
-MUTE = (150, 148, 152)
-RED = (214, 16, 42)
-RED_HOT = (255, 74, 92)
-PURPLE = (142, 70, 214)
-WHITE = (255, 255, 255)
+# ── timeline (every cut sits on a beat of the track) ───────────────────────
+STAMP_END = OFFSET
+CARD0 = OFFSET
+CARD_D = 3 * BEAT
+FEAT0 = CARD0 + 3 * CARD_D
+FEAT_D = 5 * BEAT
+FEAT_N = 8
+MONTAGE0 = FEAT0 + FEAT_N * FEAT_D
+MONTAGE1 = MONTAGE0 + 4 * BEAT
+JU0 = MONTAGE1
+JU1 = JU0 + 2 * BEAT
+CUE0 = JU1
+CUE1 = CUE0 + 3 * BEAT
+MAKE0 = CUE1
+MAKE1 = MAKE0 + 4 * BEAT
+REPO0 = MAKE1
 
+# ── fonts ──────────────────────────────────────────────────────────────────
+GEIST = os.path.join(ROOT, "..", "node_modules", "geist", "dist", "fonts", "geist-sans")
+MONO = os.path.join(ROOT, "..", "node_modules", "geist", "dist", "fonts", "geist-mono")
+KANJI_PATH = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+KANJI_INDEX = 2
 
-# ---------------------------------------------------------------- utilities
-def clamp(x, lo=0.0, hi=1.0):
-    return max(lo, min(hi, x))
-
-
-def ease_out(t):
-    t = clamp(t)
-    return 1 - (1 - t) ** 3
-
-
-def ease_io(t):
-    t = clamp(t)
-    return 4 * t * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
+_cache = {}
 
 
 def font(path, size, index=0):
-    return ImageFont.truetype(str(path), size, index=index)
+    key = (path, size, index)
+    if key not in _cache:
+        _cache[key] = ImageFont.truetype(path, size, index=index)
+    return _cache[key]
 
 
-F_HUD = font(MONO_P, 24)
-F_HUD_SM = font(MONO_P, 19)
-F_LABEL = font(SEMI_P, 58)
-F_DESC = font(SANS_P, 27)
-F_BIG = font(BOLD_P, 200)
-F_SUB = font(SANS_P, 34)
-F_CARD = font(MONO_P, 24)
-K = lambda size, w=2: font(KANJI_P, size, index=2 if w == 6 else 0)
+def sans(size, weight="Regular"):
+    return font(os.path.join(GEIST, f"Geist-{weight}.ttf"), size)
 
 
-def tracked(d, xy, text, fnt, fill, tracking=3.0):
-    x, y = xy
+def mono(size, weight="Medium"):
+    return font(os.path.join(MONO, f"GeistMono-{weight}.ttf"), size)
+
+
+def kanji(size):
+    return font(KANJI_PATH, size, KANJI_INDEX)
+
+
+def tw(d, text, f, tracking=0):
+    if not text:
+        return 0
+    w = d.textlength(text, font=f)
+    return w + tracking * max(0, len(text) - 1)
+
+
+def draw_tracked(d, pos, text, f, fill, tracking=0, anchor="ls"):
+    x, y = pos
     for ch in text:
-        d.text((x, y), ch, font=fnt, fill=fill)
-        x += d.textlength(ch, font=fnt) + tracking
-    return x
+        d.text((x, y), ch, font=f, fill=fill, anchor=anchor)
+        x += d.textlength(ch, font=f) + tracking
 
 
-def tw(d, text, fnt, tracking=0.0):
-    return sum(d.textlength(c, font=fnt) + tracking for c in text)
+def wrap(d, text, f, maxw):
+    words, lines, cur = text.split(), [], ""
+    for word in words:
+        test = (cur + " " + word).strip()
+        if d.textlength(test, font=f) <= maxw or not cur:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
 
 
-def text_image(text, fnt, fill, stroke=0, stroke_fill=None, pad=40):
-    tmp = Image.new("RGBA", (8, 8))
-    dd = ImageDraw.Draw(tmp)
-    box = dd.textbbox((0, 0), text, font=fnt, stroke_width=stroke)
-    w = max(1, box[2] - box[0])
-    h = max(1, box[3] - box[1])
-    im = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
-    dd = ImageDraw.Draw(im)
-    dd.text((pad - box[0], pad - box[1]), text, font=fnt, fill=fill,
-            stroke_width=stroke, stroke_fill=stroke_fill)
-    return im
+def clamp01(v):
+    return max(0.0, min(1.0, v))
 
 
-def paste_scaled(base, layer, center, scale):
-    if scale <= 0.01:
-        return
-    w = max(1, int(layer.width * scale))
-    h = max(1, int(layer.height * scale))
-    r = layer.resize((w, h), Image.LANCZOS)
-    base.alpha_composite(r, (int(center[0] - w / 2), int(center[1] - h / 2)))
+def ease_out(v):
+    v = clamp01(v)
+    return 1 - (1 - v) ** 3
 
 
-def glow(layer, radius=28, gain=1.0):
-    g = layer.filter(ImageFilter.GaussianBlur(radius))
-    px = g.load()
-    for y in range(0, g.height, 2):
-        for x in range(0, g.width, 2):
-            r, gg, b, a = px[x, y]
-            px[x, y] = (int(r * gain), int(gg * gain), int(b * gain),
-                        int(min(255, a * 1.4)))
-    return g
+# ── assets ─────────────────────────────────────────────────────────────────
+def load_shot(name):
+    p = os.path.join(ROOT, "shots3", name + ".png")
+    if not os.path.exists(p):
+        p = os.path.join(ROOT, "shots", name + ".png")
+    im = Image.open(p).convert("RGB")
+    return im.resize((1440, 900), Image.Resampling.LANCZOS)
 
 
-def speed_lines(d, cx, cy, seed, n=110, color=(255, 255, 255, 26),
-                r0=110, r1=1500):
-    rnd = random.Random(seed)
-    for _ in range(n):
-        a = rnd.uniform(0, math.tau)
-        ra = rnd.uniform(r0, r0 * 1.7)
-        rb = rnd.uniform(r1 * 0.65, r1)
-        d.line(
-            [(cx + math.cos(a) * ra, cy + math.sin(a) * ra),
-             (cx + math.cos(a) * rb, cy + math.sin(a) * rb)],
-            fill=color, width=rnd.choice((1, 1, 2, 3)),
-        )
+def load_char(name, height=1500):
+    p = os.path.join(ROOT, "jjk", name + ".png")
+    im = Image.open(p).convert("RGBA")
+    bb = im.getbbox()
+    if bb:
+        im = im.crop(bb)
+    s = height / im.height
+    return im.resize((max(1, int(im.width * s)), height), Image.Resampling.LANCZOS)
 
 
-def slash_poly(cx, cy, ang, length, thick, skew=0.0):
-    dx, dy = math.cos(ang), math.sin(ang)
-    nx, ny = -dy, dx
-    half = length / 2
-    skew = thick * skew
-    return [
-        (cx - dx * half + nx * thick, cy - dy * half + ny * thick),
-        (cx + dx * half + nx * thick, cy + dy * half + ny * thick),
-        (cx + dx * half + nx * thick * skew, cy + dy * half + ny * thick * skew),
-        (cx - dx * half + nx * thick * skew, cy - dy * half + ny * thick * skew),
-    ]
+def grade_char(im):
+    """Push a render toward the cursed-red palette without losing the face."""
+    r, g, b, a = im.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    rgb = ImageEnhance.Contrast(rgb).enhance(1.22)
+    rgb = ImageEnhance.Color(rgb).enhance(0.9)
+    tint = Image.new("RGB", rgb.size, (150, 22, 30))
+    mul = ImageChops.multiply(rgb, tint)
+    out = Image.blend(rgb, mul, 0.28)
+    out = ImageEnhance.Brightness(out).enhance(0.92)
+    out.putalpha(a)
+    return out
 
 
-# ---------------------------------------------------------------- look
-def _radial_meter():
-    small = (120, 68)
-    im = Image.new("L", small, 0)
-    px = im.load()
-    cw, ch = small
-    for y in range(ch):
-        for x in range(cw):
-            nx = (x - cw / 2) / (cw / 2)
-            ny = (y - ch / 2) / (ch / 2)
-            r = clamp(math.sqrt(nx * nx + ny * ny)) ** 2.3
-            px[x, y] = int(255 * r)
-    return im.resize((W, H), Image.BICUBIC)
+def char_glow(im):
+    a = im.split()[-1]
+    sil = Image.new("L", im.size, 0)
+    sil.paste(a, (0, 0))
+    sil = sil.filter(ImageFilter.GaussianBlur(34))
+    glow = Image.new("RGBA", im.size, (255, 22, 44, 0))
+    glow.putalpha(sil.point(lambda v: int(v * 0.85)))
+    return glow
 
 
-VIGNETTE = _radial_meter()
+SHOTS = {
+    "editor": load_shot("editor"),
+    "assistant": load_shot("assistant"),
+    "style": load_shot("style"),
+    "brief": load_shot("brief"),
+    "music": load_shot("music"),
+    "voice": load_shot("voice"),
+    "captions": load_shot("captions"),
+    "aimedia": load_shot("aimedia"),
+    "export": load_shot("export"),
+}
 
-SCAN = Image.new("L", (W, H), 0)
-_sd = ImageDraw.Draw(SCAN)
-for _y in range(0, H, 3):
-    _sd.line([(0, _y), (W, _y)], fill=26)
+CHARS = {
+    "gojo": grade_char(load_char("gojo", 1480)),
+    "sukuna": grade_char(load_char("sukuna", 1480)),
+    "yuji": grade_char(load_char("yuji_big", 1480)),
+    "megumi": grade_char(load_char("megumi_big", 1480)),
+    "nobara": grade_char(load_char("nobara_big", 1480)),
+}
+GLOWS = {k: char_glow(v) for k, v in CHARS.items()}
 
-
-def finish(base, t, hud=True, vig=0.82, scan=0.55):
-    """Grade + vignette + scanlines + HUD, returns RGB."""
-    base = base.convert("RGBA")
-    v = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    v.putalpha(VIGNETTE.point(lambda p: int(p * vig)))
-    base.alpha_composite(v)
-    if scan:
-        s = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        s.putalpha(SCAN.point(lambda p: int(p * scan)))
-        base.alpha_composite(s)
-    if hud:
-        d = ImageDraw.Draw(base)
-        tc = f"00:{int(t) // 60:02d}:{int(t) % 60:02d}:{int((t % 1) * 30):02d}"
-        d.text((46, H - 58), "CUE", font=font(MONO_P, 26), fill=(230, 230, 232, 150))
-        d.text((46 + 58, H - 56), "// " + tc, font=F_HUD_SM, fill=(140, 140, 146, 120))
-        right = "CURSED CUT // CUE"
-        d.text((W - 46 - tw(d, right, F_HUD_SM, 2), H - 56), right,
-               font=F_HUD_SM, fill=(150, 40, 52, 140))
-    return base.convert("RGB")
-
-
-# ---------------------------------------------------------------- graphics
-def blood_moon(size=900):
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = size / 2
-    for i in range(44, 0, -1):
-        rr = c * i / 44
-        a = int(255 * (0.30 + 0.70 * (1 - i / 44)))
-        d.ellipse([c - rr, c - rr, c + rr, c + rr],
-                  fill=(int(150 * (1 - i / 44 * 0.55)),
-                        int(18 + 20 * (1 - i / 44)),
-                        int(30 + 12 * (1 - i / 44)), a))
-    rnd = random.Random(11)
-    for _ in range(18):
-        a = rnd.uniform(0, math.tau)
-        rr = rnd.uniform(0, c * 0.62)
-        x, y = c + math.cos(a) * rr, c + math.sin(a) * rr
-        cr = rnd.uniform(size * 0.012, size * 0.05)
-        d.ellipse([x - cr, y - cr, x + cr, y + cr], fill=(86, 8, 16, 210))
-    return im
+# ── cached overlays ────────────────────────────────────────────────────────
+def make_vignette():
+    m = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(m)
+    d.ellipse((-W * 0.35, -H * 0.45, W * 1.35, H * 1.45), fill=255)
+    m = m.filter(ImageFilter.GaussianBlur(240))
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    out.putalpha(ImageChops.invert(m).point(lambda v: int(v * 0.92)))
+    return out
 
 
-MOON = blood_moon()
-MOON_GLOW = glow(MOON, 60, 1.6)
+VIGNETTE = make_vignette()
 
 
-def sigil_layer(size=1180):
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = size / 2
-    for r, wd, col in [(540, 5, RED), (470, 2, RED_HOT),
-                       (392, 7, PURPLE), (322, 2, RED)]:
-        d.ellipse([c - r, c - r, c + r, c + r], outline=col + (200,), width=wd)
-    for i in range(84):
-        a = i * math.tau / 84
-        r0 = 540
-        r1 = 558 if i % 7 == 0 else 548
-        d.line([(c + math.cos(a) * r0, c + math.sin(a) * r0),
-                (c + math.cos(a) * r1, c + math.sin(a) * r1)],
-               fill=RED_HOT + (210,), width=2)
-    pts = []
-    for i in range(5):
-        a = -math.pi / 2 + i * 4 * math.pi / 5
-        pts.append((c + math.cos(a) * 400, c + math.sin(a) * 400))
-    d.line(pts + [pts[0]], fill=(230, 60, 80, 150), width=6, joint="curve")
-    # inner runes
-    runes = "呪術式領域展開黒閃"
-    rr = 300
-    for i, ch in enumerate(runes):
-        a = i * math.tau / len(runes)
-        x = c + math.cos(a) * rr
-        y = c + math.sin(a) * rr
-        glyph = text_image(ch, K(38), (240, 210, 214, 210), pad=4)
-        im.alpha_composite(glyph, (int(x - glyph.width / 2), int(y - glyph.height / 2)))
-    return im
-
-
-SIGIL = sigil_layer()
-SIGIL_GLOW = glow(SIGIL, 26, 1.5)
-
-
-def spark(cx, cy, seed, n=26, color=(255, 90, 100, 230)):
+def make_scanlines():
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    rnd = random.Random(seed)
-    for _ in range(n):
-        a = rnd.uniform(0, math.tau)
-        r = rnd.uniform(60, 620)
-        d.line([(cx, cy), (cx + math.cos(a) * r, cy + math.sin(a) * r)],
-               fill=color, width=rnd.choice((1, 2, 3)))
+    for y in range(0, H, 3):
+        d.line([(0, y), (W, y)], fill=(0, 0, 0, 46 if (y // 3) % 2 else 22))
     return im
 
 
-# ---------------------------------------------------------------- scenes
-def scene_cold(p, dur):
-    """Black → red slash → 呪 stamp."""
-    img = Image.new("RGBA", (W, H), (4, 2, 4, 255))
-    d = ImageDraw.Draw(img)
-    for y in range(0, H, 16):
-        a = 12 + int(10 * math.sin(y * 0.05 + p * 8))
-        d.line([(0, y), (W, y)], fill=(46, 4, 10, a), width=1)
-
-    # sweeping slash
-    sp = ease_out(min(1, p / 0.55))
-    if p > 0.05:
-        x0 = -300 + sp * (W + 900)
-        pts = slash_poly(x0, H * 0.5, -0.32, 2600, 10, skew=0.15)
-        d.polygon(pts, fill=(255, 255, 255, 220))
-        pts2 = slash_poly(x0 - 40, H * 0.5 + 18, -0.32, 2600, 34, skew=0.1)
-        d.polygon(pts2, fill=(214, 16, 42, 150))
-
-    # stamp
-    if p > 0.85:
-        q = clamp((p - 0.85) / 0.3)
-        s = 1.0 + (1 - ease_out(q)) * 1.4
-        glyph = text_image("呪", K(520), (244, 236, 238, 255),
-                           stroke=10, stroke_fill=(214, 16, 42, 255))
-        paste_scaled(img, glow(glyph, 34, 1.8), (W / 2, H / 2 - 30), s)
-        paste_scaled(img, glyph, (W / 2, H / 2 - 30), s)
-        if p > 1.15:
-            d = ImageDraw.Draw(img)
-            label = "CUE"
-            lw = tw(d, label, font(SEMI_P, 40), 10)
-            tracked(d, (W / 2 - lw / 2, H / 2 + 270), label,
-                    font(SEMI_P, 40), (232, 30, 52, 255), 10)
-    return img
+SCAN = make_scanlines()
 
 
-def scene_moon(p, dur):
-    img = Image.new("RGBA", (W, H), (3, 2, 3, 255))
-    d = ImageDraw.Draw(img)
-    speed_lines(d, W * 0.5, H * 0.52, seed=3, n=130,
-                color=(220, 40, 54, 24), r0=240, r1=1600)
-    rise = ease_out(min(1, p / 0.9))
-    cy = H * 0.52 + (1 - rise) * 260
-    scale = 0.9 + 0.12 * ease_io(p)
-    paste_scaled(img, MOON_GLOW, (W * 0.5, cy), scale * 1.15)
-    paste_scaled(img, MOON, (W * 0.5, cy), scale)
-
-    # vertical kanji, right side
-    if p > 0.3:
-        q = clamp((p - 0.3) / 0.4)
-        for i, ch in enumerate("領域展開"):
-            y = H * 0.16 + i * 128 - (1 - ease_out(q)) * 60
-            g = text_image(ch, K(96), (240, 226, 228, int(235 * q)), pad=10)
-            img.alpha_composite(g, (int(W * 0.8 - g.width / 2), int(y)))
-    # flicker band
-    band = int((p * 900) % H)
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, band, W, band + 2], fill=(255, 60, 80, 40))
-    return img
+def make_halftone():
+    t = Image.new("RGBA", (18, 18), (0, 0, 0, 0))
+    d = ImageDraw.Draw(t)
+    d.ellipse((4, 4, 13, 13), fill=(255, 34, 52, 255))
+    tile = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    for y in range(0, H, 18):
+        for x in range(0, W, 18):
+            tile.paste(t, (x, y), t)
+    tile.putalpha(tile.split()[-1].point(lambda v: int(v * 0.16)))
+    return tile
 
 
-def scene_sigil(p, dur):
-    img = Image.new("RGBA", (W, H), (4, 2, 6, 255))
-    d = ImageDraw.Draw(img)
-    speed_lines(d, W * 0.5, H * 0.5, seed=9, n=90,
-                color=(150, 70, 220, 26), r0=260, r1=1500)
-    ang = p * 40
-    rot = SIGIL.rotate(ang, resample=Image.BICUBIC, center=(SIGIL.width / 2, SIGIL.height / 2))
-    rot2 = SIGIL.rotate(-ang * 0.6, resample=Image.BICUBIC, center=(SIGIL.width / 2, SIGIL.height / 2))
-    s = 0.92 + 0.1 * ease_io(p)
-    paste_scaled(img, glow(rot, 30, 1.5), (W * 0.5, H * 0.5), s * 1.08)
-    paste_scaled(img, rot2, (W * 0.5, H * 0.5), s * 0.72)
-    paste_scaled(img, rot, (W * 0.5, H * 0.5), s)
-
-    if p > 0.25:
-        q = clamp((p - 0.25) / 0.3)
-        g = text_image("呪", K(150), (255, 240, 242, int(240 * q)),
-                       stroke=4, stroke_fill=(214, 16, 42, int(240 * q)), pad=12)
-        img.alpha_composite(g, (int(W * 0.5 - g.width / 2), int(H * 0.5 - g.height / 2)))
-    return img
+HALFTONE = make_halftone()
 
 
-def scene_black_flash(p, dur):
-    """黒閃 — the impact beat."""
-    img = Image.new("RGBA", (W, H), (3, 1, 3, 255))
-    d = ImageDraw.Draw(img)
-    cx, cy = W * 0.5, H * 0.5
-    speed_lines(d, cx, cy, seed=21, n=150, color=(255, 255, 255, 30),
-                r0=80, r1=1700)
-    # triple slash
-    for i, (ang, off) in enumerate([(-0.5, -90), (0.35, 40), (-0.15, 150)]):
-        grow = ease_out(clamp((p - i * 0.06) / 0.28))
-        if grow <= 0:
-            continue
-        L = (W + 700) * grow
-        d.polygon(slash_poly(cx + off, cy, ang, L, 6, 0.12),
-                  fill=(255, 255, 255, 210))
-        d.polygon(slash_poly(cx + off, cy + 10, ang, L, 26, 0.08),
-                  fill=(214, 16, 42, 130))
-    # sparks
-    if p > 0.2:
-        img.alpha_composite(spark(cx, cy, seed=int(p * 60) + 7,
-                                  n=30, color=(255, 120, 130, 210)))
-    # 黒閃 stamp
-    if p > 0.2:
-        q = clamp((p - 0.2) / 0.22)
-        s = 1.0 + (1 - ease_out(q)) * 1.2
-        g = text_image("黒閃", K(240), (250, 246, 248, 255),
-                       stroke=8, stroke_fill=(214, 16, 42, 255), pad=24)
-        paste_scaled(img, glow(g, 40, 2.0), (cx, cy), s)
-        paste_scaled(img, g, (cx, cy), s)
-    return img
+def make_bottom_fade():
+    grad = Image.new("L", (1, H), 0)
+    for yy in range(H):
+        grad.putpixel((0, yy), int(255 * max(0, (yy - H * 0.55) / (H * 0.45)) ** 1.6))
+    grad = grad.resize((W, H))
+    dark = Image.new("RGBA", (W, H), (4, 3, 4, 255))
+    dark.putalpha(grad.point(lambda v: int(v * 0.86)))
+    return dark
 
 
-def scene_finale(p, dur):
-    img = Image.new("RGBA", (W, H), (4, 2, 4, 255))
-    d = ImageDraw.Draw(img)
-    speed_lines(d, W * 0.5, H * 0.45, seed=33, n=70,
-                color=(214, 16, 42, 18), r0=200, r1=1400)
-    # slash behind wordmark
-    wp = ease_out(clamp(p / 0.5))
-    d.polygon(slash_poly(W * 0.5 - (1 - wp) * W, H * 0.43, -0.06,
-                         W * 1.4, 5, 0.05), fill=(214, 16, 42, 190))
-
-    word = text_image("CUE", font(BOLD_P, 300), (244, 240, 242, 255), pad=30)
-    paste_scaled(img, glow(word, 46, 1.4), (W / 2, H * 0.44), 1.0)
-    paste_scaled(img, word, (W / 2, H * 0.44), 1.0)
-
-    if p > 0.55:
-        q = clamp((p - 0.55) / 0.45)
-        d = ImageDraw.Draw(img)
-        sub = "make the edit."
-        sw = tw(d, sub, F_SUB, 3)
-        d.text((W / 2 - sw / 2, H * 0.62), sub,
-               font=F_SUB, fill=(int(232 * q), int(232 * q), int(234 * q), 255))
-    if p > 1.4:
-        d = ImageDraw.Draw(img)
-        repo = "github.com/emminence-00/cue"
-        rw = tw(d, repo, font(MONO_P, 28), 2)
-        d.text((W / 2 - rw / 2, H * 0.72), repo,
-               font=font(MONO_P, 28), fill=(160, 156, 160, 255))
-        tag = "browser-only  //  nothing uploads  //  open source"
-        tw2 = tw(d, tag, F_CARD, 2)
-        d.text((W / 2 - tw2 / 2, H * 0.78), tag,
-               font=F_CARD, fill=(120, 110, 114, 255))
-    return img
+BOTTOM_FADE = make_bottom_fade()
 
 
-# ---------------------------------------------------------------- features
-SHOT_CACHE = {}
+def make_speedlines(seed=7):
+    rnd = random.Random(seed)
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cx, cy = W * 0.62, H * 0.5
+    for _ in range(150):
+        a = rnd.uniform(0, math.tau)
+        r0 = rnd.uniform(460, 720)
+        r1 = r0 + rnd.uniform(380, 1050)
+        w = rnd.choice([1, 1, 1, 2, 3])
+        col = rnd.choice([(255, 255, 255), (255, 60, 72), (255, 40, 60)])
+        alpha = rnd.randint(24, 92)
+        d.line(
+            [(cx + math.cos(a) * r0, cy + math.sin(a) * r0),
+             (cx + math.cos(a) * r1, cy + math.sin(a) * r1)],
+            fill=col + (alpha,), width=w,
+        )
+    return im.filter(ImageFilter.GaussianBlur(0.6))
 
 
-def shot(name):
-    if name not in SHOT_CACHE:
-        SHOT_CACHE[name] = Image.open(SHOTS / name).convert("RGB")
-    return SHOT_CACHE[name]
+SPEED = [make_speedlines(s) for s in (3, 11, 29)]
+SPEED_DIM = []
+for _s in SPEED:
+    _c = _s.copy()
+    _c.putalpha(_c.split()[-1].point(lambda v: int(v * 0.55)))
+    SPEED_DIM.append(_c)
 
 
-def cover(img, zoom, focus=(0.5, 0.5)):
-    s = max(W / img.width, H / img.height) * zoom
-    nw, nh = int(img.width * s) + 1, int(img.height * s) + 1
-    r = img.resize((nw, nh), Image.LANCZOS)
-    fx = int(focus[0] * nw - W / 2)
-    fy = int(focus[1] * nh - H / 2)
-    fx = max(0, min(nw - W, fx))
-    fy = max(0, min(nh - H, fy))
-    return r.crop((fx, fy, fx + W, fy + H))
+def make_grain_frames(n=5):
+    frames = []
+    rnd = random.Random(4)
+    for k in range(n):
+        raw = bytes(rnd.randrange(0, 256) for _ in range(240 * 135))
+        g = Image.frombytes("L", (240, 135), raw).resize((W, H), Image.Resampling.BILINEAR)
+        g = ImageEnhance.Brightness(g).enhance(0.55)
+        frame = g.convert("RGBA")
+        frame.putalpha(30 if k % 2 == 0 else 22)
+        frames.append(frame)
+    return frames
 
 
-def grade(img):
-    g = ImageOps.grayscale(img)
-    duo = ImageOps.colorize(g, black=(10, 5, 8), white=(255, 148, 156))
-    img = Image.blend(img, duo, 0.30)
-    img = Image.blend(img, Image.new("RGB", img.size, (7, 4, 7)), 0.24)
-    return img
+GRAIN = make_grain_frames()
+
+SHEEN = Image.new("RGBA", (1220, 120), (255, 255, 255, 0))
+_sd = ImageDraw.Draw(SHEEN)
+for _i in range(120):
+    _sd.line([(0, _i), (1220, _i)], fill=(255, 60, 80, int(26 * (1 - abs(_i - 60) / 60))))
+
+# embers
+_rnd = random.Random(12)
+PARTICLES = [(_rnd.uniform(0, W), _rnd.uniform(0, H), _rnd.uniform(30, 120),
+              _rnd.uniform(1.5, 4.5), _rnd.uniform(0, math.tau)) for _ in range(46)]
 
 
-def label_panel(img, kanji, label, desc, idx, side, enter=1.0):
+def draw_particles(frame, t, alpha=90, big=False):
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    pw, pad = 660, 64
-    slide = int((1 - ease_out(enter)) * 90)
-    px = (70 if side == "left" else W - 70 - pw) + (slide if side == "right" else -slide)
-    top, bot = H // 2 - 236, H // 2 + 236
-    d.rectangle([px, top, px + pw, bot], fill=(5, 3, 6, 176))
-    bar_x = px if side == "left" else px + pw - 8
-    d.rectangle([bar_x, top, bar_x + 8, bot], fill=RED + (255,))
-    if pad == 0:
-        pass
-    tx = px + 46
+    for (x0, y0, sp, sz, ph) in PARTICLES:
+        y = (y0 - t * sp) % (H + 90) - 45
+        x = x0 + math.sin(t * 0.7 + ph) * 26
+        a = int(alpha * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 2.1 + ph))))
+        s = sz * (1.7 if big else 1.0)
+        d.ellipse((x, y, x + s, y + s * 2.2), fill=(255, 74, 86, a))
+    frame.alpha_composite(layer)
 
-    d.text((tx, top + 30), f"CUE // {idx:02d}", font=F_HUD_SM, fill=(150, 40, 52, 210))
-    kg = text_image(kanji, K(118), (244, 226, 230, 255), pad=8)
-    layer.alpha_composite(kg, (int(tx - 4), int(top + 66)))
-    d.text((tx, top + 214), "", font=F_DESC)
-    tracked(d, (tx, top + 220), label, F_LABEL, (240, 238, 240, 255), 3)
-    # description, wrap at ~ (pw-90)
-    words = desc.split()
-    line, lines = "", []
-    maxw = pw - 96
-    for word in words:
-        test = (line + " " + word).strip()
-        if d.textlength(test, font=F_DESC) > maxw and line:
-            lines.append(line)
-            line = word
+
+def glow_sprite(color, size):
+    key = ("glow", color, size)
+    if key in _cache:
+        return _cache[key]
+    s = size * 2
+    g = Image.radial_gradient("L").resize((s, s), Image.Resampling.BILINEAR)
+    g = ImageChops.invert(g)
+    out = Image.new("RGBA", (s, s), color + (0,))
+    out.putalpha(g.point(lambda v: int(v * 0.9)))
+    _cache[key] = out
+    return out
+
+
+# ── background helpers ─────────────────────────────────────────────────────
+_bg_cache = {}
+
+
+def red_glow_bg(strength=1.0, cx=0.66, cy=0.46, radius=1.0):
+    key = ("bg", strength, cx, cy, radius)
+    if key in _bg_cache:
+        return _bg_cache[key]
+    bg = Image.new("RGB", (W, H), (6, 4, 5))
+    g = glow_sprite((150, 12, 26), int(W * 0.85 * radius))
+    gx, gy = int(W * cx - g.width / 2), int(H * cy - g.height / 2)
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    layer.paste(g, (gx, gy), g)
+    bg = Image.alpha_composite(bg.convert("RGBA"), layer).convert("RGB")
+    bg = ImageEnhance.Brightness(bg).enhance(strength)
+    bg = Image.blend(bg, Image.new("RGB", (W, H), (4, 3, 4)), 0.28)
+    frame = bg.convert("RGBA")
+    frame.alpha_composite(HALFTONE, (0, 0))
+    _bg_cache[key] = frame
+    return frame
+
+
+POST = None
+
+
+def _post():
+    global POST
+    if POST is None:
+        base = Image.alpha_composite(SCAN, VIGNETTE)
+        POST = [Image.alpha_composite(base, g) for g in GRAIN]
+    return POST
+
+
+def finish(frame, t, flash=0.0):
+    f = frame.convert("RGBA")
+    f = Image.alpha_composite(f, _post()[int(t * FPS) % len(GRAIN)])
+    if flash > 0:
+        f = Image.alpha_composite(f, Image.new("RGBA", (W, H), (255, 255, 255, int(255 * flash))))
+    return f.convert("RGB")
+
+
+def tracked_text_layer(text, f, fill, tracking, anchor="ls"):
+    key = ("ttl", text, f.path, f.size, f.index, fill, tracking, anchor)
+    if key in _cache:
+        return _cache[key]
+    pad = 40
+    w = int(tw(ImageDraw.Draw(Image.new("RGB", (8, 8))), text, f, tracking)) + pad * 2
+    h = f.size * 2 + pad * 2
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    draw_tracked(d, (pad, pad + f.size), text, f, fill, tracking, anchor="ls")
+    _cache[key] = im
+    return im
+
+
+def char_scaled(char, h):
+    hb = int(round(h / 20.0)) * 20
+    key = ("csc", char, hb)
+    if key in _cache:
+        return _cache[key]
+    src = CHARS[char]
+    s = hb / src.height
+    out = src.resize((max(1, int(src.width * s)), hb), Image.Resampling.LANCZOS)
+    gl = GLOWS[char].resize((out.width, out.height), Image.Resampling.LANCZOS)
+    r, g, b, a = out.split()
+    soft = a.point(lambda v: int(v * 0.35))
+    red = Image.merge("RGBA", (r, Image.new("L", out.size, 0), Image.new("L", out.size, 0), soft))
+    blue = Image.merge("RGBA", (Image.new("L", out.size, 0), Image.new("L", out.size, 0), b, soft))
+    _cache[key] = (out, gl, red, blue)
+    return _cache[key]
+
+
+def char_dim(char):
+    key = ("cdim", char)
+    if key in _cache:
+        return _cache[key]
+    c, _g, _r, _b = char_scaled(char, int(H * 0.88))
+    c = c.copy()
+    c.putalpha(c.split()[-1].point(lambda v: int(v * 0.30)))
+    _cache[key] = c
+    return c
+
+
+def paste_center(base, im, cx, cy, alpha=255):
+    if alpha < 255:
+        im = im.copy()
+        im.putalpha(im.split()[-1].point(lambda v: int(v * alpha / 255)))
+    base.alpha_composite(im, (int(cx - im.width / 2), int(cy - im.height / 2)))
+
+
+def draw_kinetic(d, x, y, text, f, fill, t, delay=0.05, stagger=0.012, span=0.24, rise=26):
+    """Per-letter rise — the name builds in instead of pasting on."""
+    cx = x
+    for i, ch in enumerate(text):
+        q = clamp01((t - delay - i * stagger) / span)
+        e = ease_out(q)
+        d.text((cx, y + (1 - e) * rise), ch, font=f, fill=fill + (int(255 * e),), anchor="ls")
+        cx += d.textlength(ch, font=f)
+
+
+def hud_corners(d, x0, y0, x1, y1, col, ln=40, w=2):
+    for (x, y, dx, dy) in [(x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)]:
+        d.line([(x, y), (x + dx * ln, y)], fill=col, width=w)
+        d.line([(x, y), (x, y + dy * ln)], fill=col, width=w)
+
+
+def dashed(d, x0, y0, x1, y1, col, dash=18, gap=12, offset=0, width=3):
+    horiz = abs(y1 - y0) < abs(x1 - x0)
+    if horiz:
+        x = x0 - (offset % (dash + gap))
+        while x < x1:
+            d.line([(max(x0, x), y0), (min(x1, x + dash), y0)], fill=col, width=width)
+            x += dash + gap
+    else:
+        y = y0 - (offset % (dash + gap))
+        while y < y1:
+            d.line([(x0, max(y0, y)), (x0, min(y1, y + dash))], fill=col, width=width)
+            y += dash + gap
+
+
+def onoma(frame, t, word, seed=0):
+    """A katakana impact word that pops on the cut."""
+    q = clamp01(t / 0.24)
+    if q >= 1:
+        return
+    a = int(235 * (1 - q) ** 1.4)
+    sz = kanji(132)
+    layer = tracked_text_layer(word, sz, (255, 62, 78, 255), 2)
+    layer = layer.copy()
+    layer.putalpha(layer.split()[-1].point(lambda v: int(v * a / 255)))
+    x = 1420 + (seed % 3) * 40
+    y = 22 - int(q * 34)
+    frame.alpha_composite(layer, (x, y))
+
+
+# ── camera ─────────────────────────────────────────────────────────────────
+def fit_camera(shot, spot, fill=0.94, drift=0.0):
+    """Pick a zoom/focus that puts the whole target inside the panel."""
+    sw, sh = shot.size
+    sx0, sy0, sx1, sy1 = spot
+    bw = max(24, sx1 - sx0)
+    bh = max(24, sy1 - sy0)
+    z = min(fill * sw / bw, fill * sh / bh)
+    z = max(1.0, min(z, 3.2))
+    return ((sx0 + sx1) / 2.0, (sy0 + sy1) / 2.0), z + drift
+
+
+def camera_crop(shot, focus, zoom, aspect=1220 / 762):
+    sw, sh = shot.size
+    cw = sw / zoom
+    chh = cw / aspect
+    if chh > sh / zoom:
+        chh = sh / zoom
+        cw = chh * aspect
+    x0 = min(max(focus[0] - cw / 2, 0), sw - cw)
+    y0 = min(max(focus[1] - chh / 2, 0), sh - chh)
+    return shot.crop((int(x0), int(y0), int(x0 + cw), int(y0 + chh))), (x0, y0, cw, chh)
+
+
+# ── character card ─────────────────────────────────────────────────────────
+def char_card(char, t, dur, name_jp, name_en, tag, seed=0):
+    p = clamp01(t / max(dur, 0.001))
+    reveal = ease_out(t / 0.16)
+    frame = red_glow_bg(1.0, cx=0.68, cy=0.44).copy()
+    frame.alpha_composite(SPEED_DIM[seed % len(SPEED_DIM)])
+
+    # fixed sprite size: the whole head stays in frame, no per-frame rescale
+    c, g, red_only, blue_only = char_scaled(char, int(H * 0.92))
+    cw, chh = c.size
+    drift = math.sin(t * 1.6) * 8
+    dx = int(W * 0.67 - cw / 2 + (1 - reveal) * 70 + drift)
+    dy = int(H - chh + 16 + math.sin(t * 1.2 + 0.4) * 5)
+    glow_a = 0.65 + 0.35 * math.sin(t * 3.4)
+
+    if reveal < 1:
+        gg = g.copy()
+        gg.putalpha(gg.split()[-1].point(lambda v: int(v * reveal * glow_a)))
+        frame.alpha_composite(gg, (dx, dy - 10))
+        cc = c.copy()
+        cc.putalpha(cc.split()[-1].point(lambda v: int(v * reveal)))
+        frame.alpha_composite(cc, (dx, dy))
+    else:
+        gg = g.copy()
+        gg.putalpha(gg.split()[-1].point(lambda v: int(v * glow_a)))
+        frame.alpha_composite(gg, (dx, dy - 10))
+        frame.alpha_composite(c, (dx, dy))
+
+    # chroma split
+    off = int(4 + 3 * math.sin(t * 18))
+    frame.alpha_composite(red_only, (dx - off, dy))
+    frame.alpha_composite(blue_only, (dx + off, dy))
+
+    frame = Image.alpha_composite(frame, BOTTOM_FADE)
+    draw_particles(frame, t, alpha=110, big=True)
+
+    # giant background kanji, drifting
+    kl = tracked_text_layer(name_jp, kanji(430), (255, 32, 48, 26), 6)
+    frame.alpha_composite(kl, (int(W * 0.02), int(H * 0.14 + math.sin(t * 1.1) * 10)))
+
+    d = ImageDraw.Draw(frame)
+    d.rectangle((96, 210, 100, 540), fill=(210, 20, 40, 235))
+    draw_tracked(d, (128, 250), tag.upper(), mono(22, "SemiBold"), (255, 74, 88), 4)
+    draw_kinetic(d, 124, 300, name_en, sans(92, "Black"), (245, 244, 242), t,
+                 delay=0.03, stagger=0.016, span=0.22, rise=34)
+    d.text((128, 404), name_jp, font=kanji(52), fill=(255, 70, 84, 240))
+
+    hud_corners(d, 60, 56, W - 60, H - 56, (255, 60, 76, 120), 46)
+    d.text((W - 74, H - 52), "CURSED CUT // CUE", font=mono(18, "Medium"),
+           fill=(180, 52, 64, 160), anchor="rs")
+
+    onoma(frame, t, ["ドン", "ゴッ", "バン"][seed % 3], seed)
+
+    flash = 0.0
+    if p < 0.045:
+        flash = 0.55
+    return finish(frame, t, flash=flash)
+
+
+# ── UI beat ────────────────────────────────────────────────────────────────
+def left_block(idx, desc):
+    key = ("left", idx, desc)
+    if key in _cache:
+        return _cache[key]
+    im = Image.new("RGBA", (608, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, 604, H), fill=(5, 4, 5, 178))
+    d.rectangle((604, 0, 608, H), fill=(150, 16, 30, 120))
+
+    draw_tracked(d, (74, 190), f"0{idx + 1} — 08", mono(24, "SemiBold"), (255, 66, 84), 5)
+    d.rectangle((74, 214, 214, 217), fill=(210, 24, 44, 240))
+
+    d.rectangle((74, 500, 420, 502), fill=(90, 22, 30, 255))
+    y = 536
+    for ln in wrap(d, desc, sans(29), 452)[:3]:
+        d.text((74, y), ln, font=sans(29), fill=(198, 194, 192))
+        y += 40
+
+    d.text((74, H - 96), "REAL SESSION // LOCAL RENDER", font=mono(18, "Medium"),
+           fill=(150, 120, 124))
+    d.text((74, H - 62), "nothing uploaded", font=mono(18, "Medium"), fill=(200, 46, 62))
+    _cache[key] = im
+    return im
+
+
+def magnifier(frame, shot, src, box, label, t):
+    """A detail lens card; the label reports the real optical scale."""
+    if t < 0.06:
+        return
+    q = ease_out((t - 0.06) / 0.20)
+    sx0, sy0, sx1, sy1 = src
+    crop = shot.crop((max(0, sx0), max(0, sy0), min(shot.width, sx1), min(shot.height, sy1)))
+    bw, bh = box[2], box[3]
+    s = min((bw - 28) / crop.width, (bh - 42) / crop.height)
+    big = crop.resize((max(1, int(crop.width * s)), max(1, int(crop.height * s))),
+                      Image.Resampling.LANCZOS)
+    card = Image.new("RGBA", (bw, bh), (7, 5, 7, 250))
+    cd = ImageDraw.Draw(card)
+    cd.rounded_rectangle((1, 1, bw - 2, bh - 2), radius=10, outline=(206, 24, 44, 255), width=2)
+    card.alpha_composite(big.convert("RGBA"), ((bw - big.width) // 2, 34 + (bh - 34 - big.height) // 2))
+    cd = ImageDraw.Draw(card)
+    cd.text((14, 9), f"{label.upper()}  //  {s:.1f}×  //  DETAIL",
+            font=mono(17, "SemiBold"), fill=(255, 84, 98))
+    if q < 1:
+        card.putalpha(card.split()[-1].point(lambda v: int(v * q)))
+    frame.alpha_composite(card, (box[0], box[1] + int((1 - q) * 30)))
+
+
+def ui_beat(key, t, dur, idx, name, name_jp, desc, spot, char, mag=None, seed=0):
+    p = clamp01(t / max(dur, 0.001))
+    frame = red_glow_bg(0.42, cx=0.9, cy=0.6).copy()
+
+    # dim character, fully inside the frame — the head is never cropped
+    c = char_dim(char)
+    cw, chh = c.size
+    frame.alpha_composite(c, (W - cw - 24, H - chh + 20))
+    draw_particles(frame, t, alpha=60)
+
+    # camera auto-fits the exact UI region this beat is about; a small
+    # settle-in punch makes the cut land instead of simply appearing.
+    shot = SHOTS[key]
+    focus, zoom = fit_camera(shot, spot, fill=0.94, drift=0.03 * p)
+    zoom *= 1.05 - 0.05 * ease_out(p / 0.24)
+    crop, (cx0, cy0, ccw, cch) = camera_crop(shot, focus, zoom)
+    panel = crop.resize((1220, 762), Image.Resampling.LANCZOS).convert("RGBA")
+
+    # a two-frame glitch tear on the cut
+    if p < 0.055:
+        gl = panel.copy()
+        rnd = random.Random(int(t * 1000))
+        for _ in range(5):
+            yy = rnd.randrange(0, 730)
+            hh = rnd.randrange(6, 28)
+            dx = rnd.randrange(-54, 54)
+            gl.paste(panel.crop((0, yy, 1220, yy + hh)), (dx, yy))
+        panel = gl
+
+    px, py = 636, 176
+    slide = (1 - ease_out(p / 0.18)) * 62
+    px += int(slide + 5 * math.sin(t * 64) * math.exp(-p * 12))
+
+    # shutter-in: six strips drop into place
+    for i in range(6):
+        q = ease_out((p - i * 0.008) / 0.13)
+        y0 = i * 127
+        y1 = min(762, y0 + 127)
+        strip = panel.crop((0, y0, 1220, y1))
+        frame.alpha_composite(strip, (px, py + y0 - int((1 - q) * 70)))
+
+    d = ImageDraw.Draw(frame)
+    d.rectangle((px - 1, py - 1, px + 1220, py + 762), outline=(190, 22, 42, 220), width=2)
+    hud_corners(d, px - 18, py - 18, px + 1220 + 18, py + 762 + 18, (255, 52, 70, 210), 54, 3)
+    sy = int((t * 260) % (762 + 140)) - 70
+    frame.alpha_composite(SHEEN, (px, py + sy))
+
+    # ── spotlight: map the source rect through the crop, then clamp ────────
+    mapx = lambda x: px + (x - cx0) / ccw * 1220
+    mapy = lambda y: py + (y - cy0) / cch * 762
+    sx0, sy0, sx1, sy1 = spot
+    mx0 = max(px + 2, mapx(sx0))
+    my0 = max(py + 2, mapy(sy0))
+    mx1 = min(px + 1218, mapx(sx1))
+    my1 = min(py + 760, mapy(sy1))
+    if mx1 - mx0 > 20 and my1 - my0 > 16:
+        lock = ease_out(p / 0.16)
+        inset = (1 - lock) * 30
+        rx0, ry0 = mx0 - inset, my0 - inset
+        rx1, ry1 = mx1 + inset, my1 + inset
+
+        # a faint red wash makes the target read even over bright UI
+        wash = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        wd = ImageDraw.Draw(wash)
+        wd.rectangle((rx0, ry0, rx1, ry1), fill=(255, 18, 38, int(8 + 22 * (1 - lock))))
+        frame = Image.alpha_composite(frame, wash)
+        d = ImageDraw.Draw(frame)
+
+        pulse = 0.5 + 0.5 * math.sin(t * 9)
+        col = (255, 52, 72, int(170 + 70 * pulse))
+        dashed(d, rx0, ry0, rx1, ry0, col, offset=int(t * 90))
+        dashed(d, rx0, ry1, rx1, ry1, col, offset=int(t * 90) + 15)
+        dashed(d, rx0, ry0, rx0, ry1, col, offset=int(t * 90))
+        dashed(d, rx1, ry0, rx1, ry1, col, offset=int(t * 90) + 15)
+        hud_corners(d, rx0, ry0, rx1, ry1, (255, 64, 84, 240), 24, 3)
+
+        # scan line snaps down the target, then locks
+        if p < 0.36:
+            scan_y = ry0 + (ry1 - ry0) * ease_out(p / 0.36)
+            d.line([(rx0, scan_y), (rx1, scan_y)], fill=(255, 96, 112, 205), width=2)
         else:
-            line = test
-    if line:
-        lines.append(line)
-    yy = top + 306
-    for ln in lines:
-        d.text((tx, yy), ln, font=F_DESC, fill=(168, 164, 170, 255))
-        yy += 38
-    d.rectangle([tx, bot - 34, tx + 96, bot - 31], fill=(214, 16, 42, 220))
-    img.alpha_composite(layer)
+            mid = (ry0 + ry1) / 2
+            d.line([(rx0, mid), (rx0 + 16, mid)], fill=(255, 96, 112, 160), width=2)
+            d.line([(rx1 - 16, mid), (rx1, mid)], fill=(255, 96, 112, 160), width=2)
+
+        tag = f"{name}  //  {'LOCK' if p >= 0.14 else 'SCAN'}"
+        twid = d.textlength(tag, font=mono(16, "SemiBold")) + 22
+        ly = ry0 - 30 if ry0 - 30 > py + 4 else ry1 + 6
+        blink = 1.0 if p < 0.14 or int(t * 8) % 2 == 0 else 0.45
+        d.rectangle((rx0, ly, rx0 + twid, ly + 24), fill=(210, 24, 44, int(240 * blink)))
+        d.text((rx0 + 11, ly + 4), tag, font=mono(16, "SemiBold"), fill=(255, 255, 255))
+        if mag:
+            d.line([(rx1, ry0), (mag[0], mag[1] + mag[3] / 2)], fill=(190, 22, 42, 150), width=2)
+
+    # left text block + kinetic name
+    frame.alpha_composite(left_block(idx, desc))
+    d = ImageDraw.Draw(frame)
+    fjp = kanji(230)
+    frame.alpha_composite(tracked_text_layer(name_jp, fjp, (255, 32, 48, 20), 4), (30, 66))
+    name_lines = wrap(d, name, sans(84, "Black"), 470)
+    for li, ln in enumerate(name_lines):
+        draw_kinetic(d, 72, 258 + li * 92, ln, sans(84, "Black"), (246, 245, 243), t,
+                     delay=0.04 + li * 0.05, stagger=0.013, span=0.22, rise=30)
+    d.text((76, 258 + len(name_lines) * 92 + 4), name_jp, font=kanji(46), fill=(255, 68, 84, 235))
+
+    # underline wipes in under the name
+    ul = ease_out(t / 0.26)
+    if ul > 0:
+        uy = 258 + len(name_lines) * 92 + 60
+        d.rectangle((72, uy, 72 + int(238 * ul), uy + 4), fill=(210, 24, 44, 238))
+
+    # beat progress — completed, filling, and a running time bar
+    seg_w = (1220 - 7 * 6) / 8
+    for i in range(8):
+        x0 = px + i * (seg_w + 6)
+        d.rectangle((x0, py + 762 + 30, x0 + seg_w, py + 762 + 34), fill=(54, 12, 18, 220))
+        frac = 1.0 if i < idx else (p if i == idx else 0.0)
+        if frac > 0:
+            d.rectangle((x0, py + 762 + 30, x0 + seg_w * frac, py + 762 + 34),
+                        fill=(220, 26, 48, 235))
+    d.rectangle((px, py + 762 + 14, px + 1220, py + 762 + 17), fill=(42, 10, 15, 220))
+    d.rectangle((px, py + 762 + 14, px + 1220 * ((idx + p) / 8), py + 762 + 17),
+                fill=(212, 22, 44, 230))
+    d.text((px, py + 762 + 44), f"{idx + 1:02d} / 08", font=mono(15, "Medium"),
+           fill=(180, 60, 72))
+    d.text((px + 1220, py + 762 + 44), "LIVE UI // LOCAL SESSION", font=mono(15, "Medium"),
+           fill=(150, 56, 68), anchor="rs")
+
+    # 2× lens
+    if mag:
+        magnifier(frame, shot, mag[4], (mag[0], mag[1], mag[2], mag[3]), name, t)
+
+    onoma(frame, t, ["シュッ", "ゴゴ", "パン", "ドン"][seed % 4], seed)
+
+    flash = 0.0
+    if p < 0.03:
+        flash = 0.65
+    elif p < 0.06:
+        flash = 0.2
+
+    if p > 0.9:
+        slash_overlay(frame, (p - 0.9) / 0.1, seed)
+
+    return finish(frame, t, flash=flash)
+
+
+def slash_overlay(frame, q, seed=0):
+    d = ImageDraw.Draw(frame)
+    x = -400 + q * (W + 900)
+    wdt = 210
+    d.polygon([(x, -50), (x + wdt, -50), (x + wdt - 260, H + 50), (x - 260, H + 50)],
+              fill=(245, 243, 240, 235))
+    d.polygon([(x + wdt, -50), (x + wdt + 26, -50), (x + wdt - 234, H + 50), (x + wdt - 260, H + 50)],
+              fill=(220, 26, 46, 235))
+    d.polygon([(x - 26, -50), (x, -50), (x - 260, H + 50), (x - 286, H + 50)],
+              fill=(120, 10, 22, 200))
+
+
+# ── scenes ─────────────────────────────────────────────────────────────────
+def scene_stamp(t, dur):
+    p = clamp01(t / dur)
+    frame = Image.new("RGBA", (W, H), (4, 3, 4, 255))
+    g = glow_sprite((170, 12, 26), 620)
+    paste_center(frame, g, W / 2, H / 2, 220)
+    d = ImageDraw.Draw(frame)
+
+    kj = kanji(560)
+    scale = 1.0 + max(0.0, 0.24 - p * 1.6)
+    im = tracked_text_layer("呪", kj, (255, 40, 56, 255), 0)
+    im = im.resize((int(im.width * scale), int(im.height * scale)), Image.Resampling.LANCZOS)
+    paste_center(frame, im, W / 2, H / 2)
+
+    draw_particles(frame, t, alpha=80)
+    d = ImageDraw.Draw(frame)
+    draw_tracked(d, (W / 2, H * 0.30), "JUJUTSU KAISEN", mono(24, "SemiBold"), (255, 72, 88, 220), 10, anchor="ms")
+    draw_tracked(d, (W / 2, H * 0.72), "A CURSED CUT", mono(22, "Medium"), (220, 210, 208, 200), 9, anchor="ms")
+    d.line([(W / 2 - 170, H * 0.755), (W / 2 + 170, H * 0.755)], fill=(200, 24, 44, 200), width=2)
+
+    flash = 0.0 if p < 0.02 else (0.5 if p < 0.07 else 0.0)
+    return finish(frame, t, flash=flash)
 
 
 FEATURES = [
-    ("02-timeline.png", "編集", "TIMELINE", "multitrack cuts, trims, keyframes, snapping", "right"),
-    ("03-assistant.png", "指示", "ASSISTANT", "plain language in, undoable edits out", "right"),
-    ("04-style.png", "様式", "STYLE", "rebuild any edit's rhythm and grade", "right"),
-    ("05-brief.png", "構成", "BRIEF", "one topic becomes a full cut", "right"),
-    ("06-music.png", "音楽", "MUSIC", "licensed tracks + CC0 sound effects", "right"),
-    ("08-voice.png", "音声", "VOICE", "voiceover with timed, styled captions", "right"),
-    ("01-editor.png", "合成", "COMPOSITE", "text, stickers, filters, cutout, reframe", "right"),
-    ("01-editor.png", "出力", "EXPORT", "a real H.264 / AAC MP4, locally", "right"),
+    dict(key="editor", idx=0, name="TIMELINE", jp="編集",
+         desc="Multitrack cuts, keyframes, markers — scrubbed on your machine.",
+         spot=(4, 700, 1436, 896), char="gojo", seed=1,
+         mag=(940, 300, 900, 300, (250, 730, 700, 880))),
+    dict(key="assistant", idx=1, name="AI AGENT", jp="呪言",
+         desc="Type the edit. It plans the cuts, applies them and explains why.",
+         spot=(4, 230, 218, 692), char="sukuna", seed=2,
+         mag=(1220, 240, 500, 620, (4, 430, 218, 692))),
+    dict(key="style", idx=2, name="STYLE", jp="術式",
+         desc="Describe a look — or decode a reference video into a style.",
+         spot=(0, 88, 218, 400), char="megumi", seed=3,
+         mag=(1220, 240, 500, 620, (0, 88, 218, 400))),
+    dict(key="brief", idx=3, name="BRIEF → CUT", jp="起承転結",
+         desc="A topic and a runtime become a whole cut, as one undoable step.",
+         spot=(0, 88, 218, 545), char="nobara", seed=4,
+         mag=(1220, 240, 500, 620, (0, 88, 218, 430))),
+    dict(key="music", idx=4, name="MUSIC", jp="音",
+         desc="Search, preview and lay tracks on the timeline before you edit.",
+         spot=(0, 88, 218, 695), char="yuji", seed=5,
+         mag=(1220, 240, 500, 620, (4, 300, 218, 650))),
+    dict(key="voice", idx=5, name="VOICE", jp="声",
+         desc="Generate a voiceover, then caption it with real timing.",
+         spot=(0, 88, 218, 695), char="gojo", seed=6,
+         mag=(1220, 240, 500, 620, (4, 88, 218, 430))),
+    dict(key="captions", idx=6, name="CAPTIONS", jp="字幕",
+         desc="Styled captions that live on the timeline — not burned on.",
+         spot=(0, 88, 218, 695), char="sukuna", seed=7,
+         mag=(1220, 240, 500, 620, (4, 88, 218, 400))),
+    dict(key="export", idx=7, name="EXPORT", jp="出力",
+         desc="Render a real MP4 in the browser. No upload, no render farm.",
+         spot=(1380, 4, 1438, 36), char="megumi", seed=8,
+         mag=(1150, 300, 620, 300, (1330, 0, 1440, 46))),
 ]
 
 
-def scene_feature(i, p, dur):
-    shot_name, kanji, label, desc, side = FEATURES[i]
-    zoom = 1.03 + 0.05 * ease_io(p) if i % 2 == 0 else 1.09 - 0.05 * ease_io(p)
-    img = grade(cover(shot(shot_name), zoom, (0.42, 0.44))).convert("RGBA")
-    # red edge light
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, W - 1, H - 1], outline=(214, 16, 42, 90), width=3)
-    # corner brackets
-    for (cx, cy, sx, sy) in [(34, 34, 1, 1), (W - 34, 34, -1, 1),
-                             (34, H - 34, 1, -1), (W - 34, H - 34, -1, -1)]:
-        d.line([(cx, cy), (cx + sx * 52, cy)], fill=(255, 255, 255, 200), width=3)
-        d.line([(cx, cy), (cx, cy + sy * 52)], fill=(255, 255, 255, 200), width=3)
-    label_panel(img, kanji, label, desc, i + 1, side, enter=clamp(p / 0.22))
-    return img
+def build_beats():
+    out = []
+    for i, f in enumerate(FEATURES):
+        a = FEAT0 + i * FEAT_D
+        out.append((a, a + FEAT_D, f))
+    return out
 
 
-# ---------------------------------------------------------------- timeline
-SCENES = [
-    ("cold", 3.0, scene_cold, (255, 255, 255)),
-    ("moon", 2.2, scene_moon, (214, 16, 42)),
-    ("sigil", 2.0, scene_sigil, (142, 70, 214)),
-    ("blackflash", 2.0, scene_black_flash, (255, 255, 255)),
+BEATS = build_beats()
+
+INTRO = [
+    (0.00, STAMP_END, "stamp"),
+    (CARD0, CARD0 + CARD_D, "gojo"),
+    (CARD0 + CARD_D, CARD0 + 2 * CARD_D, "sukuna"),
+    (CARD0 + 2 * CARD_D, FEAT0, "yuji"),
 ]
-for _i in range(len(FEATURES)):
-    SCENES.append((f"f{_i}", 1.95, (lambda i: lambda p, dur: scene_feature(i, p, dur))(_i),
-                   (214, 16, 42)))
-SCENES.append(("finale", 4.6, scene_finale, (214, 16, 42)))
 
-TOTAL = sum(s[1] for s in SCENES)
-FRAMES = int(round(TOTAL * FPS))
+CARDS = {
+    "gojo": ("五条悟", "SATORU GOJO", "SPECIAL GRADE // 01"),
+    "sukuna": ("両面宿儺", "RYOMEN SUKUNA", "KING OF CURSES // 02"),
+    "yuji": ("虎杖悠仁", "YUJI ITADORI", "DOMAIN EXPANSION // 03"),
+}
 
 
-def main():
-    preview = "--preview" in sys.argv
-    n_preview = int(sys.argv[sys.argv.index("--preview") + 1]) if preview else 10
-    every = max(1, FRAMES // max(1, n_preview))
+def scene_flash_montage(t, dur):
+    keys = ["gojo", "sukuna", "megumi", "nobara", "yuji", "gojo", "sukuna", "megumi"]
+    step = dur / len(keys)
+    i = min(len(keys) - 1, int(t / step))
+    local = t - i * step
+    key = keys[i]
+    jp, en = {
+        "gojo": ("無量空処", "UNLIMITED VOID"),
+        "sukuna": ("伏魔御廚子", "MALEVOLENT SHRINE"),
+        "megumi": ("領域展開", "DOMAIN EXPANSION"),
+        "nobara": ("芻霊呪法", "STRAW DOLL"),
+        "yuji": ("黒閃", "BLACK FLASH"),
+    }[key]
+    frame = char_card(key, local, step, jp, en, "DOMAIN", seed=i)
+    if local < step * 0.22:
+        inv = frame.convert("L").convert("RGB").convert("RGBA")
+        frame = Image.composite(inv, frame, Image.new("L", (W, H), 235 if int(local * 30) % 2 else 120))
+    for k in range(4):
+        yy = random.Random(int(t * 90) + k).randrange(120, H - 160)
+        hh = random.Random(int(t * 70) + k).randrange(6, 26)
+        strip = frame.crop((0, yy, W, yy + hh))
+        frame.paste(strip, (random.Random(int(t * 60) + k).randrange(-24, 24), yy))
+    return finish(frame, t, flash=0.4 if local < 0.04 else 0.0)
 
+
+def scene_repo(t, dur):
+    p = clamp01(t / dur)
+    frame = Image.new("RGBA", (W, H), (4, 3, 4, 255))
+    g = glow_sprite((120, 8, 20), 700)
+    paste_center(frame, g, W / 2, H * 0.42, 150)
+    d = ImageDraw.Draw(frame)
+    draw_tracked(d, (W / 2, H * 0.40), "MIT-LICENSED · BROWSER-ONLY", mono(26, "Medium"),
+                 (255, 70, 86, 220), 8, anchor="ms")
+    draw_tracked(d, (W / 2, H * 0.50), "github.com/emminence-00/cue", sans(58, "Bold"),
+                 (240, 238, 236), 1, anchor="ms")
+    draw_tracked(d, (W / 2, H * 0.60), "BUILT WITH CUE", mono(22, "Medium"),
+                 (150, 130, 132), 8, anchor="ms")
+    fade = clamp01((p - 0.72) / 0.28)
+    res = finish(frame, t)
+    if fade:
+        res = Image.blend(res, Image.new("RGB", (W, H), (0, 0, 0)), fade * 0.9)
+    return res
+
+
+# ── timeline ───────────────────────────────────────────────────────────────
+def compose(t):
+    if t < STAMP_END:
+        return scene_stamp(t, STAMP_END)
+    for i, (a, b, key) in enumerate(INTRO[1:], start=1):
+        if a <= t < b:
+            jp, en, tag = CARDS[key]
+            return char_card(key, t - a, b - a, jp, en, tag, seed=i)
+
+    for a, b, f in BEATS:
+        if a <= t < b:
+            return ui_beat(f["key"], t - a, b - a, f["idx"], f["name"], f["jp"],
+                           f["desc"], f["spot"], f["char"], mag=f["mag"], seed=f["seed"])
+
+    if t < MONTAGE1:
+        return scene_flash_montage(t - MONTAGE0, MONTAGE1 - MONTAGE0)
+
+    if t < JU1:
+        local = t - JU0
+        frame = Image.new("RGBA", (W, H), (3, 2, 3, 255))
+        g = glow_sprite((180, 12, 26), 560)
+        paste_center(frame, g, W / 2, H / 2, 220)
+        d = ImageDraw.Draw(frame)
+        im = tracked_text_layer("呪", kanji(480), (255, 38, 54, 255), 0)
+        paste_center(frame, im, W / 2, H / 2)
+        draw_particles(frame, t, alpha=70)
+        return finish(frame, t, flash=0.95 if local < 0.05 else 0.0)
+
+    if t < CUE1:
+        local = t - CUE0
+        frame = Image.new("RGBA", (W, H), (235, 233, 230, 255))
+        d = ImageDraw.Draw(frame)
+        text = "CUE"
+        f = sans(360, "Black")
+        lw = tw(d, text, f, 10)
+        draw_tracked(d, (W / 2 - lw / 2, H * 0.60), text, f, (18, 16, 18), 10)
+        d.rectangle((W / 2 - lw / 2, H * 0.62, W / 2 + lw / 2, H * 0.625), fill=(200, 22, 42))
+        draw_tracked(d, (W / 2, H * 0.72), "MAKE THE EDIT", mono(30, "SemiBold"), (30, 26, 28), 9, anchor="ms")
+        q = clamp01(local / 0.18)
+        res = frame.convert("RGB")
+        ImageDraw.Draw(res).polygon(
+            [(0, H * 0.30), (int(W * q), H * 0.24), (int(W * q) - 80, H * 0.34), (0, H * 0.40)],
+            fill=(210, 20, 40))
+        return finish(res.convert("RGBA"), t, flash=0.4 if local < 0.05 else 0.0)
+
+    if t < MAKE1:
+        local = t - MAKE0
+        frame = Image.new("RGBA", (W, H), (4, 3, 4, 255))
+        g = glow_sprite((150, 10, 22), 700)
+        paste_center(frame, g, W / 2, H * 0.52, 160)
+        d = ImageDraw.Draw(frame)
+        f = sans(300, "Black")
+        lw = tw(d, "CUE", f, 8)
+        draw_tracked(d, (W / 2 - lw / 2, H * 0.58), "CUE", f, (244, 242, 240), 8)
+        draw_tracked(d, (W / 2, H * 0.68), "make the edit.", sans(56, "Medium"), (255, 66, 82), 0, anchor="ms")
+        q = clamp01(local / 0.55)
+        d.line([(W / 2 - 300, H * 0.72), (W / 2 - 300 + 600 * q, H * 0.72)], fill=(210, 22, 42), width=3)
+        draw_particles(frame, t, alpha=60)
+        return finish(frame, t, flash=0.6 if local < 0.05 else 0.0)
+
+    return scene_repo(t - REPO0, TOTAL - REPO0)
+
+
+# ── sound design ───────────────────────────────────────────────────────────
+SR = 48000
+_rng = np.random.default_rng(7)
+
+
+def _lowpass(x, k):
+    return np.convolve(x, np.ones(k) / k, mode="same")
+
+
+def sfx_impact(dur=0.55, f0=160.0, f1=40.0, gain=1.0):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = f0 * np.exp(-t * 4.5) + f1
+    body = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / (dur * 0.32))
+    noise = _lowpass(_rng.normal(0, 1, n), 40) * np.exp(-t / (dur * 0.07))
+    click = np.sin(2 * np.pi * 2600 * t) * np.exp(-t / 0.006)
+    return (0.8 * body + 0.35 * noise + 0.25 * click) * gain
+
+
+def sfx_whoosh(dur=0.32, gain=1.0):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    noise = _rng.normal(0, 1, n)
+    band = _lowpass(noise, 5) - _lowpass(noise, 90)
+    env = np.sin(np.pi * np.clip(t / dur, 0, 1)) ** 2
+    sweep = np.sin(2 * np.pi * (400 + 900 * (t / dur)) * t) * 0.18
+    return (band * 1.6 + sweep) * env * gain
+
+
+def sfx_tick(gain=1.0):
+    n = int(0.05 * SR)
+    t = np.arange(n) / SR
+    return (np.sin(2 * np.pi * 2100 * t) + 0.4 * _rng.normal(0, 1, n)) * np.exp(-t / 0.012) * gain
+
+
+def sfx_riser(dur=0.9, gain=1.0):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    noise = _lowpass(_rng.normal(0, 1, n), 3)
+    tone = np.sin(2 * np.pi * (180 + 1500 * (t / dur) ** 2) * t)
+    env = (t / dur) ** 2
+    return (noise * 0.8 + tone * 0.5) * env * gain
+
+
+def sfx_chime(gain=1.0):
+    n = int(0.8 * SR)
+    t = np.arange(n) / SR
+    a = np.sin(2 * np.pi * 880 * t) * np.exp(-t / 0.22)
+    b = np.sin(2 * np.pi * 1320 * t) * np.exp(-t / 0.16)
+    return (a + 0.6 * b) * gain
+
+
+def sfx_pop(dur=0.16, gain=1.0):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = 900 * np.exp(-t * 18) + 160
+    body = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.045)
+    click = np.sin(2 * np.pi * 3400 * t) * np.exp(-t / 0.004)
+    return (body + 0.35 * click) * gain
+
+
+def sfx_glitch(dur=0.18, gain=1.0):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    noise = _rng.normal(0, 1, n)
+    gate = (np.sin(2 * np.pi * 38 * t) > 0.1).astype(np.float32)
+    buzz = np.sin(2 * np.pi * 240 * t) * 0.3
+    env = np.exp(-t / (dur * 0.55))
+    return (noise * 0.55 + buzz) * gate * env * gain
+
+
+def build_bed():
+    os.makedirs(os.path.join(ROOT, "work"), exist_ok=True)
+    tmp = os.path.join(ROOT, "work", "music.wav")
+    subprocess.run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", str(MUSIC_START), "-t", str(TOTAL + 0.2),
+        "-i", os.path.join(ROOT, "audio", "Monkeys_Spinning_Monkeys.mp3"),
+        "-ac", "2", "-ar", str(SR), tmp,
+    ], check=True)
+    w = wave.open(tmp)
+    n = min(int(TOTAL * SR), w.getnframes())
+    music = np.frombuffer(w.readframes(n), dtype=np.int16).astype(np.float32).reshape(-1, 2) / 32768
+    w.close()
+    rms = float(np.sqrt(np.mean(music ** 2))) or 1.0
+    music *= 0.13 / rms
+    bed = music.copy()
+
+    def put(sig, at, gain=1.0):
+        i = int(at * SR)
+        if i < 0 or i >= len(bed):
+            return
+        seg = sig[: len(bed) - i] * gain
+        bed[i:i + len(seg)] += seg[:, None]
+
+    # card hits
+    put(sfx_impact(0.6, 150, 38), CARD0, 0.55)
+    put(sfx_impact(0.6, 170, 40), CARD0 + CARD_D, 0.55)
+    put(sfx_impact(0.6, 185, 42), CARD0 + 2 * CARD_D, 0.55)
+    # feature cuts — whoosh, impact, title pop, reticle lock, slash
+    for i in range(FEAT_N):
+        a = FEAT0 + i * FEAT_D
+        put(sfx_whoosh(0.30), a, 0.46)
+        put(sfx_tick(), a + 0.04, 0.22)
+        put(sfx_impact(0.28, 110, 45), a + 0.05, 0.30)
+        put(sfx_pop(0.16), a + 0.10, 0.22)
+        put(sfx_tick(), a + 0.17, 0.14)
+        put(sfx_whoosh(0.22), a + FEAT_D * 0.88, 0.18)
+    # one glitch hit on the first feature and the montage
+    put(sfx_glitch(0.18), FEAT0, 0.16)
+    put(sfx_glitch(0.18), MONTAGE0, 0.20)
+    # montage ticks
+    mstep = (MONTAGE1 - MONTAGE0) / 8
+    for i in range(8):
+        put(sfx_tick(), MONTAGE0 + i * mstep, 0.26)
+        put(sfx_whoosh(0.16), MONTAGE0 + i * mstep, 0.22)
+    # big moments
+    put(sfx_riser(0.9), MONTAGE0 - 0.65, 0.32)
+    put(sfx_impact(0.9, 120, 34), JU0, 0.72)
+    put(sfx_glitch(0.22), JU0, 0.24)
+    put(sfx_riser(0.7), CUE0 - 0.55, 0.3)
+    put(sfx_impact(1.0, 170, 32), CUE0, 0.88)
+    put(sfx_pop(0.2), CUE0 + 0.08, 0.26)
+    put(sfx_impact(0.5, 140, 40), MAKE0, 0.45)
+    put(sfx_whoosh(0.3), MAKE0 + 0.55, 0.18)
+    put(sfx_chime(0.5), REPO0 + 0.05, 0.3)
+
+    peak = float(np.max(np.abs(bed))) or 1.0
+    bed = np.tanh(bed / peak * 1.1) * 0.92
+    out = os.path.join(ROOT, "work", "bed.wav")
+    pcm = (bed * 32767).astype(np.int16)
+    w = wave.open(out, "wb")
+    w.setnchannels(2)
+    w.setsampwidth(2)
+    w.setframerate(SR)
+    w.writeframes(pcm.tobytes())
+    w.close()
+    return out
+
+
+# ── encode ─────────────────────────────────────────────────────────────────
+def encode():
+    out = os.path.join(ROOT, "jjk-edit.mp4")
+    bed = build_bed()
     cmd = [
-        "ffmpeg", "-y",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-        "-r", str(FPS), "-i", "-",
-        "-i", str(MUSIC),
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "pipe:0",
+        "-i", bed,
         "-filter_complex",
-        "[1:a]atrim=0:%.2f,asetpts=PTS-STARTPTS,"
-        "afade=t=in:st=0:d=0.6,afade=t=out:st=%.2f:d=1.8,"
-        "volume=0.62,loudnorm=I=-15:TP=-1.2:LRA=8,aresample=48000[a]" % (TOTAL, TOTAL - 1.8),
+        f"[1:a]afade=t=in:st=0:d=0.08,afade=t=out:st={TOTAL - 1.4}:d=1.4,"
+        f"loudnorm=I=-14:TP=-1.0:LRA=9,aresample=48000[a]",
         "-map", "0:v", "-map", "[a]",
-        "-c:v", "libx264", "-crf", "18", "-preset", "medium",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-        "-movflags", "+faststart", "-t", "%.2f" % TOTAL, str(OUT),
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-shortest", out,
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-
-    bounds, t = [], 0.0
-    for s in SCENES:
-        bounds.append(t)
-        t += s[1]
-    bounds.append(t)
-
-    dumped = 0
-    for f in range(FRAMES):
-        now = f / FPS
-        si = 0
-        for i in range(len(SCENES)):
-            if bounds[i] <= now < bounds[i + 1]:
-                si = i
-                break
-        _, dur, fn, flash = SCENES[si]
-        local = now - bounds[si]
-        img = fn(local, dur)
-
-        # impact flash on the cut (not on the very first frame)
-        if si > 0 and local < 0.075:
-            k = 1 - local / 0.075
-            fl = Image.new("RGBA", (W, H), flash + (int(210 * k),))
-            img = Image.alpha_composite(img, fl)
-            s = 1.0 + 0.04 * k
-            img = img.crop((int((img.width - img.width / s) / 2),
-                            int((img.height - img.height / s) / 2),
-                            int((img.width + img.width / s) / 2),
-                            int((img.height + img.height / s) / 2))).resize((W, H), Image.LANCZOS)
-
-        rgb = finish(img, now)
-        if preview and f % every == 0 and dumped < n_preview:
-            (PROMO / "work").mkdir(parents=True, exist_ok=True)
-            rgb.save(PROMO / "work" / f"jjk-{dumped:02d}-{f:04d}.png")
-            dumped += 1
-        proc.stdin.write(rgb.tobytes())
-        if f % 120 == 0:
-            print(f"\r{f}/{FRAMES}", end="", flush=True)
-
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    for i in range(NFRAMES):
+        t = i / FPS
+        frame = compose(t)
+        if i % 60 == 0:
+            print(f"\r{i}/{NFRAMES}", end="", flush=True)
+        proc.stdin.write(frame.tobytes())
     proc.stdin.close()
     proc.wait()
-    print(f"\nWrote {OUT} · {TOTAL:.1f}s · {FRAMES} frames")
+    print(f"\nWrote {out} · {TOTAL}s · {NFRAMES} frames")
+
+
+def preview(n=12):
+    os.makedirs(os.path.join(ROOT, "work"), exist_ok=True)
+    for i in range(n):
+        t = TOTAL * i / (n - 1) if n > 1 else 0
+        if t >= TOTAL:
+            t = TOTAL - 0.01
+        frame = compose(t)
+        p = os.path.join(ROOT, "work", f"jjk-{i:02d}-{int(t * FPS):04d}.png")
+        frame.save(p)
+        print(p)
 
 
 if __name__ == "__main__":
-    main()
+    if "--preview" in sys.argv:
+        k = int(sys.argv[sys.argv.index("--preview") + 1]) if len(sys.argv) > sys.argv.index("--preview") + 1 else 12
+        preview(k)
+    elif "--audio" in sys.argv:
+        print(build_bed())
+    else:
+        encode()

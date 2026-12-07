@@ -6,10 +6,11 @@ I built Cue — a video editor that runs entirely in your browser. No account, n
 upload, no render farm: your footage is decoded, cut and exported on your own
 machine. Cue's server never receives a single media byte.
 
-So I made it prove it. The clip below is a 30-second "cursed cut" — blood moon,
-sigils, black-flash impacts, type on the beat — with every Cue feature cut in as
-a beat: the multitrack timeline, plain-language edits, style rebuild, Brief → cut,
-licensed music, voiceover with timed captions, compositing, and a real MP4 out.
+So I made it prove it. The clip below is a 30-second "cursed cut" in Jujutsu
+Kaisen colours — character cards, impact frames, type on the beat — with every
+Cue feature landing on a real screen from a live session: the multitrack
+timeline, plain-language edits, style rebuild, Brief → cut, licensed music,
+voiceover with timed captions, compositing, and a real MP4 out.
 
 The part I care about: chat and the toolbar drive the same undoable engine. You
 can type "add a dissolve between every clip" or "make clip 1 warmer", or just
@@ -32,7 +33,8 @@ Repo → https://github.com/emminence-00/cue
 I built Cue — a browser-only video editor. Your footage never leaves your
 machine. Type what you want or work the timeline by hand; both drive the same
 undoable engine. Brief → cut turns a topic into a full cut, and it exports a
-real MP4. The clip is a 30s "cursed cut" with every feature on the beat.
+real MP4. The clip is a 30s JJK-styled cut with every feature shown on a real
+screen.
 
 MIT-licensed and looking for contributors — bugs, edge cases, providers, docs.
 → https://github.com/emminence-00/cue
@@ -43,7 +45,9 @@ MIT-licensed and looking for contributors — bugs, edge cases, providers, docs.
 
 - Attach `promo/jjk-edit-web.mp4` to the post (or the 1080p master if the
   platform allows it).
-- Music: Holst, *Mars, the Bringer of War* — CC0 recording; no attribution
-  required, crediting Holst is good practice.
-- The clip is original motion graphics, not anime footage, so there is no
-  copyright claim tied to the source material.
+- Music: **Kevin MacLeod — "Monkeys Spinning Monkeys"** (CC BY, via
+  incompetech.com). Attribution is required — keep the credit line in the post
+  or comments.
+- Character art is public promotional render art, not episode footage; all
+  motion graphics are original, so there is no anime footage copyright claim.
+  It is a fan-styled edit, not an official Jujutsu Kaisen product.

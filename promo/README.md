@@ -4,37 +4,61 @@ The launch clip for the README and social posts, plus the material it was built 
 
 | File | What it is |
 | --- | --- |
-| `jjk-edit.mp4` | Master — 1920×1080, 30 fps, 29.4 s, H.264 + AAC (11 MB) |
-| `jjk-edit-web.mp4` | README/web copy — 1280×720, same content (2.5 MB) |
-| `jjk.py` | Renderer: hand-built motion graphics + feature beats → ffmpeg |
-| `shots/` | App screenshots captured from a real session (also copied into `docs/`) |
-| `audio/holst-mars.ogg` | Music bed |
+| `jjk-edit.mp4` | Master — 1920×1080, 30 fps, 29.4 s, H.264 + AAC (~50 MB) |
+| `jjk-edit-web.mp4` | README/web copy — 1280×720, same content (~4.6 MB) |
+| `jjk.py` | Renderer: JJK character cards + live UI beats → ffmpeg |
+| `jjk/` | Character render art (`gojo`, `sukuna`, `yuji`, `megumi`, `nobara`) |
+| `shots3/` | App screenshots captured from a real 1440×900 session |
+| `shots/` | Older screenshot set, kept as a fallback |
+| `audio/Monkeys_Spinning_Monkeys.mp3` | Music bed — Kevin MacLeod, "Monkeys Spinning Monkeys" (CC BY) |
+| `audio/Sneaky_Snitch.mp3` | Alt music bed — Kevin MacLeod, "Sneaky Snitch" (CC BY) |
+| `audio/Fluffing_a_Duck.mp3` | Alt music bed — Kevin MacLeod, "Fluffing a Duck" (CC BY) |
+| `audio/trailer.flac` | Older draft bed — "Raspberrymusic – Aliens" (CC BY), superseded |
 | `work/` | Preview frames — safe to delete (`rm -rf promo/work`) |
 
 ## What the clip is
 
-A "cursed cut" in the visual language of *Jujutsu Kaisen* — blood moon, cursed
-sigils, black-flash impact frames, speed lines, displaced type — built entirely
-in the renderer (no copyrighted footage). The product is cut into it as eight
-feature beats: **timeline, assistant, style, brief → cut, music, voice,
-composite, export.** Each still is cropped to the interface that the label is
-talking about, so the clip has to *show* the feature, not just name it.
+A *Jujutsu Kaisen*-styled cut in three movements:
+
+1. **Stamp → character cards.** A 呪 stamp, then Gojo / Sukuna / Yuji cards with
+   kanji, chroma-split outlines, speed lines and black-flash impact frames.
+2. **Eight feature beats**, each on a real screen from a live Cue session —
+   **timeline, assistant, style, brief → cut, music, voice, captions, export.**
+   The camera pushes into the exact panel the label is talking about, a moving
+   `LIVE UI` reticle boxes it, and the beat ends on a slash wipe. This is the
+   part that matters: the clip *shows* the feature instead of naming it.
+3. **Montage → CUE.** Domain-expansion flashes, a white CUE slam, the
+   "make the edit" line, then the repo card.
+
+The character art is public promotional render art (AniList / JJK Wiki), **not
+episode footage** — there is no copyrighted video in the cut. Type, sigils,
+impact frames and transitions are drawn by the renderer.
 
 ## Re-render
 
 ```bash
-# capture fresh shots into promo/shots/ from a running server first
+# capture fresh shots into promo/shots3/ from a running server first
 python3 promo/jjk.py                 # writes promo/jjk-edit.mp4
-ffmpeg -i promo/jjk-edit.mp4 -vf scale=1280:-2 -c:v libx264 -crf 25 \
-  -c:a aac -b:a 128k -movflags +faststart promo/jjk-edit-web.mp4
+ffmpeg -i promo/jjk-edit.mp4 -vf scale=1280:-2 -c:v libx264 -crf 29 \
+  -preset medium -c:a aac -b:a 128k -ar 48000 \
+  -movflags +faststart promo/jjk-edit-web.mp4
 ```
 
 `python3 promo/jjk.py --preview 12` dumps twelve stills spread across the cut
 into `promo/work/` instead of encoding — the fast way to check wording or timing.
+A full render takes ~15 minutes on a laptop.
 
 ## Music
 
-`audio/holst-mars.ogg` — *The Planets, Op. 32 — I. Mars, the Bringer of War*
-(Gustav Holst), **CC0 / public domain** recording from Wikimedia Commons.
-The composition is public domain. No attribution is required, but crediting
-Holst is good practice wherever the clip is published.
+The cut uses **"Monkeys Spinning Monkeys"** by Kevin MacLeod
+(`audio/Monkeys_Spinning_Monkeys.mp3`), licensed **CC BY** (incompetech.com).
+The bed is taken from the song's upbeat comic stretch and loudness-normalised
+to -14 LUFS; synthesized whooshes, impacts, ticks, risers and glitches are
+mixed under it and synced to each feature cut.
+
+> **Attribution is required** wherever the clip is published:
+> *Music: Kevin MacLeod — "Monkeys Spinning Monkeys" (CC BY), via
+> incompetech.com.*
+
+The earlier "Raspberrymusic – Aliens" bed (`audio/trailer.flac`) and the CC0
+Holst draft (`holst-mars.ogg`) are no longer part of the cut.

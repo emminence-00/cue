@@ -2,7 +2,7 @@
 
 An AI video editor that runs in your browser. Describe an editing style — "create a beluga (the youtuber discord style) edits" — and Cue decodes it into cuts, captions and a grade, then rebuilds your footage. Ask for a small edit or work the timeline by hand — both drive the same editing engine. Your media files stay on your machine: Cue's server never receives media bytes. The optional **AI Media** tools are the only exception — each one requires you to press a button that explicitly sends a selected still or the current frame straight from your browser to the provider you choose.
 
-**[Watch the 30-second cut](promo/jjk-edit-web.mp4)** — a "cursed cut" made to show the editor doing real work: blood moon, sigils, black-flash impacts, and every feature cut in on the beat. ([1080p master](promo/jjk-edit.mp4) · built with [`promo/jjk.py`](promo/jjk.py))
+**[Watch the 30-second cut](promo/jjk-edit-web.mp4)** — a *Jujutsu Kaisen*-styled promo built to show the editor doing real work. Every feature beat cuts to a real screen from a live session — the multitrack timeline, the assistant planning an edit, style decode, Brief → cut, music, voiceover, captions and a real MP4 export — framed by character cards and black-flash impact frames. Character art is public promotional render art, not episode footage; all motion graphics are original. ([1080p master](promo/jjk-edit.mp4) · built with [`promo/jjk.py`](promo/jjk.py))
 
 ![The Cue editor: tool rail, media library, preview, properties and a multi-track timeline](docs/editor.jpg)
 

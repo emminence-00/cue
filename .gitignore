@@ -14,3 +14,5 @@ promo/work/
 # agent tooling scratch
 .playwright-mcp/
 .probe/
+__pycache__/
+*.pyc
